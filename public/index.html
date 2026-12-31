@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Мини Танки Онлайн 2009 — PvP Дуэль 3D</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="vignette"></div>
+
+  <!-- ============ TOP BAR ============ -->
+  <header id="topbar">
+    <div class="brand">
+      <span class="brand-star">★</span>
+      <span class="brand-title">МИНИ ТАНКИ <em>ОНЛАЙН</em></span>
+      <span class="brand-year">2009</span>
+    </div>
+    <div class="topbar-right">
+      <span id="mode-label" class="mode-label">PvP ДУЭЛЬ · 3D</span>
+      <span id="net-status" class="net-status"><i></i> ЛОКАЛЬНО</span>
+      <button id="btn-sound" class="icon-btn" title="Звук">♫</button>
+      <button id="btn-full" class="icon-btn" title="На весь экран">⛶</button>
+      <button id="btn-menu" class="icon-btn" title="В меню">☰</button>
+    </div>
+  </header>
+
+  <!-- ============ IN-GAME HUD ============ -->
+  <div id="hud" class="hidden">
+    <div id="scoreboard">
+      <div class="score-side blue"><span id="hud-name-0">ИГРОК 1</span><b id="score-0">0</b></div>
+      <div class="score-mid">
+        <div class="round-label">РАУНД <span id="round-num">1</span> · ДО 3 ПОБЕД</div>
+        <div id="timer">90</div>
+      </div>
+      <div class="score-side red"><b id="score-1">0</b><span id="hud-name-1">ИГРОК 2</span></div>
+    </div>
+
+    <div id="panel-left" class="tank-panel blue">
+      <div class="panel-head"><span class="dot"></span><span id="panel-name-0">ИГРОК 1</span><span id="loadout-0">Васп M3 / Рейлган M3</span></div>
+      <div class="bar-row"><span class="bar-tag">HP</span><div class="bar-track"><div id="hp-bar-0" class="bar-fill hp-fill"></div><div class="bar-grid"></div></div><span id="hp-val-0" class="bar-val">104</span></div>
+      <div class="bar-row"><span class="bar-tag wp">БАЛЛОН</span><div class="bar-track"><div id="wp-bar-0" class="bar-fill wp-fill"></div><div class="bar-grid"></div></div><span id="wp-val-0" class="bar-val">100</span></div>
+      <div class="panel-foot"><span id="wp-hint-0">Держите огонь — очередь лучом</span></div>
+    </div>
+
+    <div id="panel-right" class="tank-panel red">
+      <div class="panel-head"><span id="loadout-1">Васп M3 / Рейлган M3</span><span id="panel-name-1">ИГРОК 2</span><span class="dot"></span></div>
+      <div class="bar-row"><span id="hp-val-1" class="bar-val">104</span><div class="bar-track"><div id="hp-bar-1" class="bar-fill hp-fill"></div><div class="bar-grid"></div></div><span class="bar-tag">HP</span></div>
+      <div class="bar-row"><span id="wp-val-1" class="bar-val">100</span><div class="bar-track"><div id="wp-bar-1" class="bar-fill wp-fill"></div><div class="bar-grid"></div></div><span class="bar-tag wp">БАЛЛОН</span></div>
+      <div class="panel-foot right"><span id="wp-hint-1">WASD · мышь · ЛКМ / ПКМ</span></div>
+    </div>
+
+    <div id="killfeed"></div>
+    <div id="toast-area"></div>
+    <div id="controls-hint">
+      <span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span>
+      <span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ держать</b> очередь лучом · баллон пуст — перезарядка</span>
+      <span><b>ПКМ/SHIFT</b> мощный луч (больше расход)</span><span><b>WASD + мышь</b> тоже работают</span>
+    </div>
+    <div id="wp-warning" class="hidden">БАЛЛОН ПУСТ!</div>
+  </div>
+
+  <!-- ============ ROUND / MATCH BANNERS ============ -->
+  <div id="center-banner" class="hidden">
+    <div class="banner-inner">
+      <div id="banner-kicker">РАУНД 1</div>
+      <div id="banner-title">ПРИГОТОВЬТЕСЬ</div>
+      <div id="banner-sub">Бой начнётся через 2 сек.</div>
+    </div>
+  </div>
+
+  <div id="match-over" class="overlay hidden">
+    <div class="window over-window">
+      <div class="window-title">МАТЧ ОКОНЧЕН</div>
+      <div id="over-result" class="over-result">ПОБЕДА!</div>
+      <div id="over-score" class="over-score">3 : 1</div>
+      <div id="over-detail" class="over-detail">Фрагов: 3 · Смертей: 1</div>
+      <div class="btn-row">
+        <button id="btn-rematch" class="btn primary">РЕВАНШ</button>
+        <button id="btn-over-menu" class="btn">В МЕНЮ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ MAIN MENU ============ -->
+  <div id="menu" class="overlay">
+    <div class="menu-wrap">
+      <div class="logo-block">
+        <div class="logo-sash">PVP · 1 НА 1 · 3D</div>
+        <h1>МИНИ ТАНКИ<br><span>ОНЛАЙН</span></h1>
+        <div class="logo-foot"><b>2009</b> · КЛАССИЧЕСКАЯ АРКАДНАЯ ДУЭЛЬ</div>
+      </div>
+
+      <div class="menu-columns">
+        <div class="window menu-main">
+          <div class="window-title">ВЫБОР БОЯ</div>
+          <button id="mode-bot" class="menu-btn primary">
+            <span class="btn-ico">⚔</span>
+            <span><b>ДУЭЛЬ С БОТОМ</b><small>Быстрый бой против компьютера</small></span>
+            <span class="arrow">▶</span>
+          </button>
+          <button id="mode-online" class="menu-btn">
+            <span class="btn-ico">◈</span>
+            <span><b>ОНЛАЙН PvP ДУЭЛЬ</b><small>Соперник по сети · комната или быстрый поиск</small></span>
+            <span class="arrow">▶</span>
+          </button>
+          <button id="mode-local" class="menu-btn">
+            <span class="btn-ico">⚑</span>
+            <span><b>ЛОКАЛЬНЫЙ PvP</b><small>Два игрока за одним компьютером</small></span>
+            <span class="arrow">▶</span>
+          </button>
+          <button id="mode-garage" class="menu-btn">
+            <span class="btn-ico">⚙</span>
+            <span><b>ГАРАЖ</b><small>Собрать корпус и орудие</small></span>
+            <span class="arrow">▶</span>
+          </button>
+        </div>
+
+        <div class="window menu-info">
+          <div class="window-title">ПАМЯТКА ТАНКИСТА</div>
+          <div class="info-block">
+            <div class="info-head"><span class="pill hp">HP</span> ПРОЧНОСТЬ ТАНКА</div>
+            <p>Пока полоска HP не пуста, танк в бою. Подбирайте зелёные ящики ремонта <b>+28 HP</b>.</p>
+          </div>
+          <div class="info-block">
+            <div class="info-head"><span class="pill wp">БАЛЛОН</span> ЗАПАС ВЫСТРЕЛОВ</div>
+            <p>Рейлган стреляет <b>очередью лучом</b>, пока хватает баллона: каждый выстрел убавляет его на 5%. Отпустили кнопку — баллон остался на текущем уровне. На нуле — <b>перезарядка до полного за 4 секунды</b>, стрелять нельзя. <b>Мощный выстрел</b> (ПКМ) бьёт сильнее, но тратит вдвое больше. Синие кристаллы <b>+45</b> к баллону.</p>
+          </div>
+          <div class="info-block controls-list">
+            <div class="info-head">УПРАВЛЕНИЕ</div>
+            <p><b>1 игрок:</b> стрелки (или WASD) — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение. Space/ЛКМ держать — очередь лучом, пока не опустеет баллон; ПКМ/Shift — мощный луч. Башню также можно вести мышью, при повороте корпуса она едет вместе с ним.</p>
+            <p><b>2 игрок (локально):</b> стрелки — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение, Enter держать — очередь лучом, правый Shift — мощный луч.</p>
+          </div>
+          <div class="info-foot">Луч рельсы пробивает танк, но стены блокируют · Победа — 3 фрага</div>
+        </div>
+      </div>
+      <div class="menu-copy">© 2009-style fan tribute · WebGL 3D · PvP duel</div>
+    </div>
+  </div>
+
+  <!-- ============ GARAGE ============ -->
+  <div id="garage" class="overlay hidden">
+    <div class="window wide-window">
+      <div class="window-title">ГАРАЖ · СБОРКА ТАНКА</div>
+      <div class="garage-grid">
+        <div class="garage-col">
+          <h3>КОРПУС</h3>
+          <div id="hull-list" class="card-list"></div>
+        </div>
+        <div class="garage-col">
+          <h3>ОРУДИЕ</h3>
+          <div id="turret-list" class="card-list"></div>
+        </div>
+      </div>
+      <div class="garage-preview">
+        <div class="stat-line"><span>HP ПРОЧНОСТЬ</span><div class="stat-bar"><i id="stat-hp"></i></div><b id="stat-hp-num">104</b></div>
+        <div class="stat-line"><span>СКОРОСТЬ</span><div class="stat-bar"><i id="stat-speed"></i></div><b id="stat-speed-num">7.8</b></div>
+        <div class="stat-line"><span>УРОН</span><div class="stat-bar"><i id="stat-dmg"></i></div><b id="stat-dmg-num">20</b></div>
+        <div class="stat-line"><span>ВЫСТРЕЛОВ В БАЛЛОНЕ</span><div class="stat-bar"><i id="stat-wp"></i></div><b id="stat-wp-num">20</b></div>
+      </div>
+      <div class="btn-row">
+        <button id="garage-apply" class="btn primary">ГОТОВО</button>
+        <button id="garage-back" class="btn">НАЗАД</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ ONLINE LOBBY ============ -->
+  <div id="online" class="overlay hidden">
+    <div class="window online-window">
+      <div class="window-title">ОНЛАЙН PvP ДУЭЛЬ</div>
+      <div class="online-row">
+        <button id="btn-quick" class="menu-btn primary"><span class="btn-ico">⚡</span><span><b>БЫСТРЫЙ ПОИСК</b><small>Найти свободного соперника</small></span><span class="arrow">▶</span></button>
+      </div>
+      <div class="online-divider">ИЛИ СОЗДАЙТЕ КОМНАТУ ДЛЯ ДРУГА</div>
+      <div class="online-row split">
+        <button id="btn-create" class="btn">СОЗДАТЬ КОМНАТУ</button>
+        <div class="code-box hidden" id="created-code-box">КОД: <b id="created-code">----</b><button id="btn-copy" class="small-btn" title="Скопировать">⧉</button></div>
+      </div>
+      <div class="online-divider">ВОЙТИ ПО КОДУ</div>
+      <div class="online-row join-row">
+        <input id="join-code" maxlength="4" placeholder="КОД" autocomplete="off" spellcheck="false">
+        <button id="btn-join" class="btn">ВОЙТИ</button>
+      </div>
+      <div id="online-status" class="online-status">Подключение к серверу…</div>
+      <div class="btn-row"><button id="online-back" class="btn">НАЗАД</button></div>
+    </div>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
