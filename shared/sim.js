@@ -1,0 +1,598 @@
+// Shared deterministic simulation for Mini Tanks Online 2009-style PvP duels.
+// Used verbatim by the authoritative Node server and by the browser (bot / local 2P / prediction).
+
+export const TICK_RATE = 60;
+export const DT = 1 / TICK_RATE;
+export const WIN_SCORE = 3; // best of 5
+export const ROUND_TIME = 90;
+
+export const ARENA = {
+  halfW: 22,
+  halfD: 16,
+  wallHeight: 2.4,
+  obstacles: [
+    { x: -9, z: 0, w: 3.4, d: 5.2, h: 2.1, kind: 'concrete' },
+    { x: 9, z: 0, w: 3.4, d: 5.2, h: 2.1, kind: 'concrete' },
+    { x: 0, z: -9.5, w: 5.2, d: 2.6, h: 1.8, kind: 'crate' },
+    { x: 0, z: 9.5, w: 5.2, d: 2.6, h: 1.8, kind: 'crate' },
+    { x: -15.5, z: -9.5, w: 2.8, d: 2.8, h: 1.5, kind: 'crate' },
+    { x: 15.5, z: -9.5, w: 2.8, d: 2.8, h: 1.5, kind: 'crate' },
+    { x: -15.5, z: 9.5, w: 2.8, d: 2.8, h: 1.5, kind: 'crate' },
+    { x: 15.5, z: 9.5, w: 2.8, d: 2.8, h: 1.5, kind: 'crate' },
+  ],
+  spawns: [
+    { x: -18, z: 0, angle: Math.PI / 2 },
+    { x: 18, z: 0, angle: -Math.PI / 2 },
+  ],
+};
+
+// Old Tanki Flash archive loadout: two hulls (Wasp M3, Hornet M3) and one turret (Railgun M3).
+export const HULLS = {
+  wasp: {
+    id: 'wasp', name: 'Олд Васп M3', desc: 'Лёгкий и самый быстрый корпус',
+    hp: 82, speed: 9.6, turn: 3.5, wpRegen: 18.5, radius: 0.98, mass: 0.85,
+  },
+  hornet: {
+    id: 'hornet', name: 'Олд Хорнет M3', desc: 'Прочнее Васпа, чуть медленнее',
+    hp: 112, speed: 8.4, turn: 3.0, wpRegen: 16, radius: 1.12, mass: 1.05,
+  },
+};
+
+export const TURRETS = {
+  railgun: {
+    id: 'railgun', name: 'Олд Рейлган M3', desc: 'Точный выстрел и мощный разгонный удар за WP',
+    damage: 24, powerDamage: 46, wpCost: 17, powerCost: 42,
+    cooldown: 0.72, powerCooldown: 1.25, speed: 40, powerSpeed: 50,
+    splash: 1.5, powerSplash: 2.8, color: 0xffd27a,
+  },
+};
+
+export const DEFAULT_LOADOUT = { hull: 'wasp', turret: 'railgun' };
+
+const LEGACY_HULLS = { scout: 'wasp', medium: 'wasp', heavy: 'hornet' };
+
+export function sanitizeLoadout(l) {
+  const hull = HULLS[l?.hull] ? l.hull : (LEGACY_HULLS[l?.hull] || DEFAULT_LOADOUT.hull);
+  return {
+    hull,
+    turret: TURRETS[l?.turret] ? l.turret : DEFAULT_LOADOUT.turret,
+  };
+}
+
+export function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+export function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+export function dirFromAngle(a) { return { x: Math.sin(a), z: Math.cos(a) }; }
+export function angleTo(dx, dz) { return Math.atan2(dx, dz); }
+export function dist2(ax, az, bx, bz) { const dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
+
+export function emptyInput() {
+  return { move: 0, turn: 0, aim: null, fire: false, power: false, turretDelta: 0 };
+}
+
+function makeTank(index, loadout, name) {
+  const lo = sanitizeLoadout(loadout);
+  const hull = HULLS[lo.hull];
+  const sp = ARENA.spawns[index];
+  return {
+    index,
+    name: name || (index === 0 ? 'ИГРОК 1' : 'ИГРОК 2'),
+    loadout: lo,
+    x: sp.x, z: sp.z,
+    hullAngle: sp.angle,
+    turretAngle: sp.angle,
+    hp: hull.hp, maxHp: hull.hp,
+    wp: 100, maxWp: 100,
+    radius: hull.radius,
+    fireCd: 0,
+    alive: true,
+    recoil: 0,
+    hitFlash: 0,
+    kills: 0,
+    deaths: 0,
+  };
+}
+
+export function createMatch({ loadouts = [DEFAULT_LOADOUT, DEFAULT_LOADOUT], names = ['ИГРОК 1', 'ИГРОК 2'], seed = 1 } = {}) {
+  const state = {
+    tick: 0,
+    time: 0,
+    phase: 'countdown',
+    phaseTimer: 2.6,
+    round: 1,
+    scores: [0, 0],
+    roundWinner: -1,
+    matchWinner: -1,
+    tanks: [makeTank(0, loadouts[0], names[0]), makeTank(1, loadouts[1], names[1])],
+    shells: [],
+    pickups: [],
+    pickupTimer: 5.0,
+    nextShellId: 0,
+    nextPickupId: 0,
+    events: [],
+    rng: (seed >>> 0) || 1,
+  };
+  return state;
+}
+
+export function rand(state) {
+  // xorshift32, deterministic
+  let x = state.rng;
+  x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+  state.rng = x >>> 0;
+  return state.rng / 4294967296;
+}
+
+export function resetRound(state) {
+  state.phase = 'countdown';
+  state.phaseTimer = 2.4;
+  state.shells.length = 0;
+  state.pickups.length = 0;
+  state.pickupTimer = 5.5;
+  state.roundWinner = -1;
+  for (let i = 0; i < 2; i++) {
+    const t = state.tanks[i];
+    const hull = HULLS[t.loadout.hull];
+    const sp = ARENA.spawns[i];
+    t.x = sp.x; t.z = sp.z;
+    t.hullAngle = sp.angle; t.turretAngle = sp.angle;
+    t.hp = t.maxHp = hull.hp;
+    t.wp = t.maxWp = 100;
+    t.fireCd = 0; t.alive = true; t.recoil = 0; t.hitFlash = 0;
+  }
+}
+
+function emit(state, ev) {
+  ev.tick = state.tick;
+  state.events.push(ev);
+}
+
+function circleVsRect(x, z, r, rect) {
+  const hw = rect.w / 2, hd = rect.d / 2;
+  const cx = clamp(x, rect.x - hw, rect.x + hw);
+  const cz = clamp(z, rect.z - hd, rect.z + hd);
+  const dx = x - cx, dz = z - cz;
+  const d2 = dx * dx + dz * dz;
+  if (d2 >= r * r) return null;
+  const d = Math.sqrt(d2);
+  if (d > 1e-6) {
+    return { nx: dx / d, nz: dz / d, pen: r - d };
+  }
+  // Center inside rect: push along shallowest axis
+  const px = hw - Math.abs(x - rect.x);
+  const pz = hd - Math.abs(z - rect.z);
+  if (px < pz) return { nx: x < rect.x ? -1 : 1, nz: 0, pen: px + r };
+  return { nx: 0, nz: z < rect.z ? -1 : 1, pen: pz + r };
+}
+
+export function resolveTankCollisions(state, tank) {
+  const r = tank.radius;
+  for (const ob of ARENA.obstacles) {
+    const hit = circleVsRect(tank.x, tank.z, r, ob);
+    if (hit) { tank.x += hit.nx * hit.pen; tank.z += hit.nz * hit.pen; }
+  }
+  const limX = ARENA.halfW - r - 0.55, limZ = ARENA.halfD - r - 0.55;
+  tank.x = clamp(tank.x, -limX, limX);
+  tank.z = clamp(tank.z, -limZ, limZ);
+  // Tank vs tank separation
+  const other = state.tanks[1 - tank.index];
+  if (other.alive) {
+    const dx = tank.x - other.x, dz = tank.z - other.z;
+    const min = r + other.radius;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < min * min && d2 > 1e-6) {
+      const d = Math.sqrt(d2), pen = (min - d) * 0.5;
+      const nx = dx / d, nz = dz / d;
+      tank.x += nx * pen; tank.z += nz * pen;
+      other.x -= nx * pen; other.z -= nz * pen;
+    }
+  }
+}
+
+export function hasLineOfSight(ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const len = Math.hypot(dx, dz);
+  const steps = Math.max(2, Math.ceil(len / 0.45));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const px = ax + dx * t, pz = az + dz * t;
+    for (const ob of ARENA.obstacles) {
+      if (Math.abs(px - ob.x) < ob.w / 2 && Math.abs(pz - ob.z) < ob.d / 2) return false;
+    }
+  }
+  return true;
+}
+
+function fireShell(state, tank, input) {
+  const turret = TURRETS[tank.loadout.turret];
+  const power = !!input.power && tank.wp >= turret.powerCost;
+  const cost = power ? turret.powerCost : turret.wpCost;
+  if (tank.wp < cost || tank.fireCd > 0) return false;
+  tank.wp -= cost;
+  tank.fireCd = power ? turret.powerCooldown : turret.cooldown;
+  tank.recoil = power ? 0.55 : 0.32;
+  const dir = dirFromAngle(tank.turretAngle);
+  const muzzle = 1.55 + tank.radius * 0.42;
+  const sx = tank.x + dir.x * muzzle;
+  const sz = tank.z + dir.z * muzzle;
+  const speed = power ? turret.powerSpeed : turret.speed;
+  const shell = {
+    id: ++state.nextShellId,
+    owner: tank.index,
+    x: sx, z: sz,
+    vx: dir.x * speed, vz: dir.z * speed,
+    life: 2.6,
+    bounces: 0,
+    maxBounces: power ? 2 : 2,
+    power,
+    damage: power ? turret.powerDamage : turret.damage,
+    splash: power ? turret.powerSplash : turret.splash,
+    radius: power ? 0.28 : 0.19,
+  };
+  state.shells.push(shell);
+  emit(state, {
+    type: 'fire', tank: tank.index, shellId: shell.id, x: sx, z: sz,
+    dir: tank.turretAngle, power, owner: tank.index,
+  });
+  return true;
+}
+
+function explodeShell(state, shell, hitTank) {
+  emit(state, {
+    type: 'explosion', x: shell.x, z: shell.z,
+    power: shell.power, splash: shell.splash, owner: shell.owner,
+    direct: hitTank !== undefined && hitTank !== null ? hitTank.index : -1,
+  });
+  for (const tank of state.tanks) {
+    if (!tank.alive) continue;
+    const d = Math.hypot(tank.x - shell.x, tank.z - shell.z);
+    let dmg = 0;
+    if (tank.index === hitTank?.index) dmg = shell.damage;
+    else if (d < shell.splash + tank.radius) {
+      const falloff = 1 - clamp((d - tank.radius) / (shell.splash + 0.01), 0, 1);
+      dmg = Math.round(shell.damage * 0.5 * falloff);
+    }
+    if (dmg > 0) applyDamage(state, tank, dmg, shell.owner);
+  }
+}
+
+function applyDamage(state, tank, amount, attacker) {
+  if (!tank.alive) return;
+  tank.hp = Math.max(0, tank.hp - amount);
+  tank.hitFlash = 0.18;
+  emit(state, { type: 'hit', tank: tank.index, x: tank.x, z: tank.z, damage: amount, hp: tank.hp });
+  if (tank.hp <= 0) {
+    tank.alive = false;
+    tank.deaths++;
+    if (attacker !== tank.index && state.tanks[attacker]) state.tanks[attacker].kills++;
+    emit(state, { type: 'tankDestroyed', tank: tank.index, by: attacker, x: tank.x, z: tank.z });
+    const winner = 1 - tank.index;
+    state.scores[winner]++;
+    state.roundWinner = winner;
+    state.phase = 'roundEnd';
+    state.phaseTimer = 3.2;
+    if (state.scores[winner] >= WIN_SCORE) {
+      state.matchWinner = winner;
+    }
+  }
+}
+
+function updateShells(state, dt) {
+  for (let i = state.shells.length - 1; i >= 0; i--) {
+    const s = state.shells[i];
+    s.life -= dt;
+    if (s.life <= 0) { state.shells.splice(i, 1); continue; }
+    let nx = s.x + s.vx * dt;
+    let nz = s.z + s.vz * dt;
+    let bounced = false;
+    // Arena walls
+    const limX = ARENA.halfW - s.radius - 0.15;
+    const limZ = ARENA.halfD - s.radius - 0.15;
+    if (nx < -limX || nx > limX) {
+      s.vx = -s.vx;
+      nx = clamp(nx, -limX, limX);
+      bounced = true;
+    }
+    if (nz < -limZ || nz > limZ) {
+      s.vz = -s.vz;
+      nz = clamp(nz, -limZ, limZ);
+      bounced = true;
+    }
+    // Obstacles: axis-aligned reflection
+    for (const ob of ARENA.obstacles) {
+      const hw = ob.w / 2 + s.radius, hd = ob.d / 2 + s.radius;
+      if (Math.abs(nx - ob.x) < hw && Math.abs(nz - ob.z) < hd) {
+        const relX = Math.abs(s.x - ob.x), relZ = Math.abs(s.z - ob.z);
+        const penX = hw - relX, penZ = hd - relZ;
+        if (penX < penZ) {
+          s.vx = -s.vx;
+          nx = s.x + Math.sign(s.x - ob.x || -s.vx) * (penX + 0.02);
+        } else {
+          s.vz = -s.vz;
+          nz = s.z + Math.sign(s.z - ob.z || -s.vz) * (penZ + 0.02);
+        }
+        bounced = true;
+        break;
+      }
+    }
+    s.x = nx; s.z = nz;
+    if (bounced) {
+      s.bounces++;
+      emit(state, { type: 'bounce', x: s.x, z: s.z, power: s.power });
+      if (s.bounces > s.maxBounces) {
+        explodeShell(state, s, null);
+        state.shells.splice(i, 1);
+        continue;
+      }
+    }
+    // Tank hit
+    let hit = null;
+    for (const tank of state.tanks) {
+      if (!tank.alive || tank.index === s.owner) continue;
+      const rr = s.radius + tank.radius;
+      if (dist2(s.x, s.z, tank.x, tank.z) <= rr * rr) { hit = tank; break; }
+    }
+    if (hit) {
+      explodeShell(state, s, hit);
+      state.shells.splice(i, 1);
+    }
+  }
+}
+
+const PICKUP_SPOTS = [
+  { x: 0, z: 0 }, { x: -4, z: -4 }, { x: 4, z: -4 },
+  { x: -4, z: 4 }, { x: 4, z: 4 }, { x: 0, z: -13 }, { x: 0, z: 13 },
+  { x: -19, z: -5 }, { x: 19, z: 5 }, { x: -19, z: 5 }, { x: 19, z: -5 },
+];
+
+function spawnPickup(state) {
+  const candidates = PICKUP_SPOTS.filter(p => {
+    if (state.pickups.some(q => q.x === p.x && q.z === p.z)) return false;
+    if (state.tanks.some(t => t.alive && dist2(t.x, t.z, p.x, p.z) < 4)) return false;
+    for (const ob of ARENA.obstacles) {
+      if (Math.abs(p.x - ob.x) < ob.w / 2 + 1.3 && Math.abs(p.z - ob.z) < ob.d / 2 + 1.3) return false;
+    }
+    return true;
+  });
+  if (!candidates.length) return;
+  const spot = candidates[Math.floor(rand(state) * candidates.length)];
+  const r = rand(state);
+  const kind = r < 0.38 ? 'repair' : r < 0.82 ? 'energy' : 'overdrive';
+  state.pickups.push({ id: ++state.nextPickupId, x: spot.x, z: spot.z, kind, life: 16 });
+  emit(state, { type: 'pickupSpawn', x: spot.x, z: spot.z, kind });
+}
+
+function updatePickups(state, dt) {
+  state.pickupTimer -= dt;
+  if (state.pickupTimer <= 0 && state.pickups.length < 3) {
+    spawnPickup(state);
+    state.pickupTimer = 8 + rand(state) * 4;
+  }
+  for (let i = state.pickups.length - 1; i >= 0; i--) {
+    const p = state.pickups[i];
+    p.life -= dt;
+    if (p.life <= 0) { state.pickups.splice(i, 1); continue; }
+    for (const t of state.tanks) {
+      if (!t.alive) continue;
+      if (dist2(t.x, t.z, p.x, p.z) < (t.radius + 0.95) ** 2) {
+        if (p.kind === 'repair') t.hp = Math.min(t.maxHp, t.hp + 28);
+        else if (p.kind === 'energy') t.wp = Math.min(t.maxWp, t.wp + 45);
+        else { t.wp = t.maxWp; t.fireCd = 0; }
+        emit(state, { type: 'pickup', x: p.x, z: p.z, kind: p.kind, tank: t.index });
+        state.pickups.splice(i, 1);
+        break;
+      }
+    }
+  }
+}
+
+function updateTank(state, tank, input, dt) {
+  const hull = HULLS[tank.loadout.hull];
+  const turret = TURRETS[tank.loadout.turret];
+  if (!tank.alive) return;
+  const inp = input || emptyInput();
+
+  tank.hullAngle = wrapAngle(tank.hullAngle + clamp(inp.turn || 0, -1, 1) * hull.turn * dt);
+  const move = clamp(inp.move || 0, -1, 1);
+  const dir = dirFromAngle(tank.hullAngle);
+  const speed = move >= 0 ? hull.speed : hull.speed * 0.68;
+  tank.x += dir.x * move * speed * dt;
+  tank.z += dir.z * move * speed * dt;
+
+  if (typeof inp.aim === 'number' && Number.isFinite(inp.aim)) {
+    // Smooth turret traverse toward desired aim angle
+    const diff = wrapAngle(inp.aim - tank.turretAngle);
+    const maxStep = 8.2 * dt;
+    tank.turretAngle = wrapAngle(tank.turretAngle + clamp(diff, -maxStep, maxStep));
+  } else if (inp.turretDelta) {
+    tank.turretAngle = wrapAngle(tank.turretAngle + clamp(inp.turretDelta, -1, 1) * 4.2 * dt);
+  }
+
+  tank.wp = Math.min(tank.maxWp, tank.wp + hull.wpRegen * dt);
+  tank.fireCd = Math.max(0, tank.fireCd - dt);
+  tank.recoil = Math.max(0, tank.recoil - dt * 2.4);
+  tank.hitFlash = Math.max(0, tank.hitFlash - dt);
+  resolveTankCollisions(state, tank);
+
+  if (inp.fire) fireShell(state, tank, inp);
+}
+
+export function stepMatch(state, inputs, dt = DT) {
+  state.events.length = 0;
+  state.tick++;
+  state.time += dt;
+
+  if (state.phase === 'countdown') {
+    state.phaseTimer -= dt;
+    // Allow aiming & repositioning slightly before start? No: freeze until 0.
+    if (state.phaseTimer <= 0) {
+      state.phase = 'playing';
+      state.phaseTimer = ROUND_TIME;
+      emit(state, { type: 'roundStart', round: state.round });
+    }
+    return state;
+  }
+
+  if (state.phase === 'roundEnd') {
+    // Let remaining shells fly out harmlessly while the round banner shows
+    for (let i = state.shells.length - 1; i >= 0; i--) {
+      state.shells[i].life -= dt;
+      if (state.shells[i].life <= 0) state.shells.splice(i, 1);
+    }
+    state.phaseTimer -= dt;
+    if (state.phaseTimer <= 0) {
+      if (state.matchWinner >= 0) {
+        state.phase = 'matchEnd';
+      } else {
+        state.round++;
+        resetRound(state);
+      }
+    }
+    return state;
+  }
+
+  if (state.phase === 'matchEnd') return state;
+
+  state.phaseTimer -= dt;
+  updateTank(state, state.tanks[0], inputs[0], dt);
+  updateTank(state, state.tanks[1], inputs[1], dt);
+  updateShells(state, dt);
+  updatePickups(state, dt);
+
+  if (state.phaseTimer <= 0 && state.phase === 'playing') {
+    // Time out: higher HP% wins, tie => sudden death both take damage
+    const a = state.tanks[0].hp / state.tanks[0].maxHp;
+    const b = state.tanks[1].hp / state.tanks[1].maxHp;
+    if (Math.abs(a - b) > 0.01) {
+      const winner = a > b ? 0 : 1;
+      state.scores[winner]++;
+      state.roundWinner = winner;
+      state.phase = 'roundEnd';
+      state.phaseTimer = 3.0;
+      if (state.scores[winner] >= WIN_SCORE) state.matchWinner = winner;
+      emit(state, { type: 'roundTimeout', winner });
+    } else {
+      state.phaseTimer = 15;
+      applyDamage(state, state.tanks[0], 20, 1);
+      if (state.tanks[0].alive) applyDamage(state, state.tanks[1], 20, 0);
+      emit(state, { type: 'suddenDeath' });
+    }
+  }
+  return state;
+}
+
+export function snapshot(state) {
+  return {
+    tick: state.tick,
+    phase: state.phase,
+    phaseTimer: Math.max(0, +state.phaseTimer.toFixed(3)),
+    round: state.round,
+    scores: state.scores.slice(),
+    roundWinner: state.roundWinner,
+    matchWinner: state.matchWinner,
+    tanks: state.tanks.map(t => ({
+      index: t.index, name: t.name, loadout: t.loadout,
+      x: +t.x.toFixed(3), z: +t.z.toFixed(3),
+      hullAngle: +t.hullAngle.toFixed(4), turretAngle: +t.turretAngle.toFixed(4),
+      hp: Math.round(t.hp), maxHp: t.maxHp,
+      wp: Math.round(t.wp), maxWp: t.maxWp,
+      alive: t.alive, recoil: +t.recoil.toFixed(3), hitFlash: +t.hitFlash.toFixed(3),
+      kills: t.kills,
+    })),
+    shells: state.shells.map(s => ({
+      id: s.id, owner: s.owner, x: +s.x.toFixed(3), z: +s.z.toFixed(3),
+      vx: +s.vx.toFixed(2), vz: +s.vz.toFixed(2), power: s.power, bounces: s.bounces,
+    })),
+    pickups: state.pickups.map(p => ({ id: p.id, x: p.x, z: p.z, kind: p.kind, life: +p.life.toFixed(2) })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Bot AI: patrols, uses cover, leads shots, grabs pickups.
+// ---------------------------------------------------------------------------
+const BOT_LEVELS = {
+  rookie: { aimJitter: 0.16, reaction: 0.55, lead: 0.35, aggression: 0.55, inaccuracy: 0.12 },
+  officer: { aimJitter: 0.08, reaction: 0.30, lead: 0.70, aggression: 0.75, inaccuracy: 0.055 },
+  ace: { aimJitter: 0.035, reaction: 0.16, lead: 0.95, aggression: 0.92, inaccuracy: 0.025 },
+};
+
+export function computeBotInput(state, selfIndex, difficulty = 'officer', memory = {}) {
+  const cfg = BOT_LEVELS[difficulty] || BOT_LEVELS.officer;
+  const me = state.tanks[selfIndex], foe = state.tanks[1 - selfIndex];
+  const inp = emptyInput();
+  if (!me.alive || !foe.alive || state.phase !== 'playing') return inp;
+  memory.think = (memory.think || 0) - DT;
+  memory.desiredAngle = memory.desiredAngle ?? me.turretAngle;
+  memory.strafe = memory.strafe || 1;
+  memory.nextStrafe = (memory.nextStrafe || 0) - DT;
+
+  const dx = foe.x - me.x, dz = foe.z - me.z;
+  const directDist = Math.hypot(dx, dz);
+  const los = hasLineOfSight(me.x, me.z, foe.x, foe.z);
+
+  // Choose destination: pickup if needed, or flanking/strafe position
+  if (memory.think <= 0) {
+    memory.think = cfg.reaction;
+    let target = null;
+    if ((me.hp < me.maxHp * 0.6 || me.wp < 40) && state.pickups.length) {
+      let best = null, bestD = Infinity;
+      for (const p of state.pickups) {
+        if (p.kind === 'repair' && me.hp > me.maxHp * 0.8) continue;
+        const d = Math.hypot(p.x - me.x, p.z - me.z);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      if (best) target = best;
+    }
+    memory.target = target;
+    if (Math.random() < cfg.inaccuracy) memory.strafe *= -1;
+  }
+  if (memory.nextStrafe <= 0) {
+    memory.nextStrafe = 1.8 + Math.random() * 2.4;
+    if (Math.random() < 0.45) memory.strafe *= -1;
+  }
+
+  const goal = memory.target || { x: foe.x * 0.35 + Math.cos(state.time * 0.6 + selfIndex) * 7 * memory.strafe,
+                                  z: foe.z * 0.35 + Math.sin(state.time * 0.6 + selfIndex) * 7 * memory.strafe };
+  let gx = goal.x - me.x, gz = goal.z - me.z;
+  // Avoid obstacles by tangential steering
+  for (const ob of ARENA.obstacles) {
+    const d = Math.hypot(me.x - ob.x, me.z - ob.z);
+    if (d < Math.max(ob.w, ob.d) / 2 + 2.6) {
+      gx += (me.x - ob.x) * 1.5;
+      gz += (me.z - ob.z) * 1.5;
+    }
+  }
+  // Keep inside arena
+  if (Math.abs(me.x) > ARENA.halfW - 3.5) gx += -Math.sign(me.x) * 8;
+  if (Math.abs(me.z) > ARENA.halfD - 3.5) gz += -Math.sign(me.z) * 8;
+
+  const desiredHull = angleTo(gx, gz);
+  const hullDiff = wrapAngle(desiredHull - me.hullAngle);
+  inp.turn = clamp(hullDiff * 2.2, -1, 1);
+  const aligned = Math.abs(hullDiff) < 0.7;
+  inp.move = aligned ? (directDist < 5 && los ? -0.45 : 0.95) : 0.25;
+
+  // Aim with lead prediction
+  const turret = TURRETS[me.loadout.turret];
+  const shellSpeed = turret.speed;
+  const leadTime = clamp(directDist / shellSpeed, 0, 0.9) * cfg.lead;
+  const foeHull = HULLS[foe.loadout.hull];
+  const fdir = dirFromAngle(foe.hullAngle);
+  const predX = foe.x + fdir.x * foeHull.speed * leadTime * 0.55;
+  const predZ = foe.z + fdir.z * foeHull.speed * leadTime * 0.55;
+  const targetAngle = angleTo(predX - me.x, predZ - me.z);
+  memory.desiredAngle = wrapAngle(memory.desiredAngle + wrapAngle(targetAngle - memory.desiredAngle) * clamp(cfg.reaction * 3, 0.08, 0.6));
+  inp.aim = wrapAngle(memory.desiredAngle + (Math.random() - 0.5) * cfg.aimJitter);
+
+  const aimError = Math.abs(wrapAngle(inp.aim - angleTo(dx, dz)));
+  const wantPower = me.wp > turret.powerCost + 22 && directDist < 20 && (foe.hp < 45 || Math.random() < 0.25);
+  const cost = wantPower ? turret.powerCost : turret.wpCost;
+  if (los && aimError < 0.12 + cfg.inaccuracy && me.wp >= cost && me.fireCd <= 0 && Math.random() < cfg.aggression) {
+    inp.fire = true;
+    inp.power = wantPower;
+  }
+  return inp;
+}

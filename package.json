@@ -1,0 +1,16 @@
+{
+  "name": "mini-tanks-online-2009-pvp-3d",
+  "version": "1.0.0",
+  "description": "3D browser PvP tank duel in the spirit of 2009 Mini Tanks / Tanki Online, with HP/WP, ricochets and online 1v1",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/sim.test.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  }
+}
