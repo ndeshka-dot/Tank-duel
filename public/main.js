@@ -506,6 +506,7 @@ function initPrediction(tank) {
     x: tank.x, z: tank.z,
     hullAngle: tank.hullAngle, turretAngle: tank.turretAngle,
     wp: tank.wp, fireCd: 0,
+    speedCur: tank.speedCur || 0, turnCur: 0,
     radius: HULLS[tank.loadout.hull].radius,
   };
 }
@@ -524,6 +525,8 @@ function reconcilePrediction() {
   p.hullAngle = wrapAngle(p.hullAngle + wrapAngle(auth.hullAngle - p.hullAngle) * 0.3);
   p.turretAngle = wrapAngle(p.turretAngle + wrapAngle(auth.turretAngle - p.turretAngle) * 0.35);
   p.wp += (auth.wp - p.wp) * 0.35;
+  p.speedCur = p.speedCur || 0;
+  p.speedCur += ((auth.speedCur || 0) - p.speedCur) * 0.3;
   p.radius = HULLS[auth.loadout.hull].radius;
 }
 
@@ -533,19 +536,26 @@ function stepPrediction(dt, inp) {
   if (!p || !s || s.phase !== 'playing') return;
   const auth = s.tanks[net.side];
   const hull = HULLS[auth.loadout.hull];
+  // Mirror the server hull inertia so prediction does not overshoot
+  p.turnCur = p.turnCur || 0;
+  p.turnCur += clamp(clamp(inp.turn, -1, 1) * hull.turn - p.turnCur, -9 * dt, 9 * dt);
   const prevHull = p.hullAngle;
-  p.hullAngle = wrapAngle(p.hullAngle + clamp(inp.turn, -1, 1) * hull.turn * dt);
+  p.hullAngle = wrapAngle(p.hullAngle + p.turnCur * dt);
   const hullDelta = wrapAngle(p.hullAngle - prevHull);
-  const dir = dirFromAngle(p.hullAngle);
   const move = clamp(inp.move, -1, 1);
-  const speed = move >= 0 ? hull.speed : hull.speed * 0.68;
-  p.x += dir.x * move * speed * dt;
-  p.z += dir.z * move * speed * dt;
+  const targetSpeed = move >= 0 ? move * hull.speed : move * hull.speed * 0.68;
+  p.speedCur = p.speedCur || 0;
+  const accelerating = Math.sign(targetSpeed) === Math.sign(p.speedCur)
+    && Math.abs(targetSpeed) > Math.abs(p.speedCur);
+  p.speedCur += clamp(targetSpeed - p.speedCur, -(accelerating ? 13 : 26) * dt, (accelerating ? 13 : 26) * dt);
+  const dir = dirFromAngle(p.hullAngle);
+  p.x += dir.x * p.speedCur * dt;
+  p.z += dir.z * p.speedCur * dt;
   if (typeof inp.aim === 'number') {
     const diff = wrapAngle(inp.aim - p.turretAngle);
-    p.turretAngle = wrapAngle(p.turretAngle + clamp(diff, -8.2 * dt, 8.2 * dt));
+    p.turretAngle = wrapAngle(p.turretAngle + clamp(diff, -3.6 * dt, 3.6 * dt));
   } else {
-    p.turretAngle = wrapAngle(p.turretAngle + hullDelta + clamp(inp.turretDelta || 0, -1, 1) * 4.2 * dt);
+    p.turretAngle = wrapAngle(p.turretAngle + hullDelta + clamp(inp.turretDelta || 0, -1, 1) * 2.0 * dt);
   }
   p.wp = Math.min(100, p.wp + hull.wpRegen * dt);
   resolveTankCollisions({
@@ -564,7 +574,7 @@ function buildOnlineView() {
   const tanks = s.tanks.map((t, i) => {
     if (i === net.side && net.pred) {
       return { ...t, x: net.pred.x, z: net.pred.z, hullAngle: net.pred.hullAngle,
-        turretAngle: net.pred.turretAngle, wp: net.pred.wp, speedHint: Math.abs(currentInput.move) > 0 };
+        turretAngle: net.pred.turretAngle, wp: net.pred.wp, speedCur: net.pred.speedCur || 0, speedHint: Math.abs(currentInput.move) > 0 };
     }
     const pt = prev.tanks[i] || t;
     return { ...t, x: lerp(pt.x, t.x), z: lerp(pt.z, t.z),

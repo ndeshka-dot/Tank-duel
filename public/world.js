@@ -148,6 +148,23 @@ function glowTexture() {
 // Textures: the lightmap (grayscale shading) is multiplied with details.png
 // (tracks/grilles/red railgun parts), then tinted per team in TankModel.
 // ---------------------------------------------------------------------------
+function makeTreadTexture() {
+  const c = makeCanvas(128, 64), g = c.getContext('2d');
+  g.fillStyle = '#141518';
+  g.fillRect(0, 0, 128, 64);
+  for (let x = 0; x < 128; x += 16) {
+    g.fillStyle = '#33363c'; g.fillRect(x + 2, 5, 10, 54);
+    g.fillStyle = '#4a4e56'; g.fillRect(x + 2, 5, 10, 5);
+    g.fillStyle = '#0a0b0c'; g.fillRect(x + 12, 5, 2, 54);
+  }
+  g.fillStyle = '#22242a'; g.fillRect(0, 28, 128, 8);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(9, 1);
+  return tex;
+}
+
 async function combinedTankTexture(dir) {
   const texLoader = new THREE.TextureLoader();
   const [light, details] = await Promise.all([
@@ -259,6 +276,27 @@ class TankModel {
       }
     });
     body.add(hullGroup);
+
+    // Animated tread strips hugging both tracks (the archive hull texture is static)
+    {
+      const hs = hullTpl.size;
+      const trackLen = Math.min(2.5, hs.z * 0.8);
+      const trackY = hs.y * 0.32;
+      const trackX = hs.x / 2 + 0.015;
+      for (const side of [1, -1]) {
+        const tex = makeTreadTexture();
+        const mat = new THREE.MeshStandardMaterial({
+          map: tex, roughness: 0.95, metalness: 0.08,
+          polygonOffset: true, polygonOffsetFactor: -2,
+        });
+        const plane = new THREE.Mesh(new THREE.PlaneGeometry(trackLen, 0.44), mat);
+        plane.position.set(side * trackX, trackY, -hs.z * 0.04);
+        plane.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+        plane.receiveShadow = true;
+        body.add(plane);
+        if (side > 0) this.trackTexR = tex; else this.trackTexL = tex;
+      }
+    }
 
     // Turret pivot sits on the hull "mount" marker from the archive model.
     const pivot = new THREE.Group();
@@ -446,10 +484,6 @@ class TankModel {
     this.recoilGroup.position.z = -recoil * 0.7;
     this.bodyMat.emissive.setHex(hitFlash > 0 ? 0x883322 : 0x000000);
     this.bodyMat.emissiveIntensity = hitFlash > 0 ? 0.8 : 0;
-    if (this.turretMat) {
-      this.turretMat.emissive.setHex(charge > 0.02 ? 0xff5a1f : 0x000000);
-      this.turretMat.emissiveIntensity = charge * 0.9;
-    }
     this.body.visible = true;
     this.nameplate.visible = alive;
     if (!alive) {
@@ -457,6 +491,13 @@ class TankModel {
     } else {
       this.turretPivot.rotation.z = 0;
     }
+  }
+
+  animateTracks(speed, dt) {
+    if (!this.trackTexR || !this.trackTexL || !speed) return;
+    const d = speed * dt * 3.4;
+    this.trackTexR.offset.x -= d; // +X side tread runs rearward when driving forward
+    this.trackTexL.offset.x += d;
   }
 
   triggerFlash() { this.flashTime = 0.11; }
@@ -878,13 +919,23 @@ export class World3D {
       m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive, t.charge || 0);
       m.updatePlate(t);
       m.flashTime = Math.max(0, m.flashTime - dt);
-      const chargeGlow = (t.charge || 0) > 0.7 ? ((t.charge - 0.7) / 0.3) * 0.6 : 0;
-      m.flash.material.opacity = Math.max(m.flashTime > 0 ? m.flashTime / 0.11 : 0, chargeGlow);
-      // Dust when moving
-      if (t.alive && Math.random() < 0.25 && t.speedHint) {
+      // Demasking muzzle flash pulsing while the railgun warms up
+      const ch = t.charging ? (t.charge || 0) : 0;
+      const demask = ch > 0 ? clamp(0.16 + 0.5 * ch + Math.sin(this.time * 34) * 0.16 * ch, 0, 0.85) : 0;
+      m.flash.material.opacity = Math.max(m.flashTime > 0 ? m.flashTime / 0.11 : 0, demask);
+      // Animated treads + dust kicked up under each track
+      const groundSpeed = t.speedCur || 0;
+      m.animateTracks(t.alive ? groundSpeed : 0, dt);
+      if (t.alive && Math.abs(groundSpeed) > 1.2 && Math.random() < Math.abs(groundSpeed) * 0.05) {
         const d = dirFromAngle(t.hullAngle);
-        this.spawnParticle(t.x - d.x * 0.9, 0.15, t.z - d.z * 0.9,
-          (Math.random() - 0.5) * 0.8, 0.6, (Math.random() - 0.5) * 0.8,
+        const perp = { x: d.z, z: -d.x };
+        const trackOff = (t.radius || 1.1) * 0.78;
+        const side = Math.random() < 0.5 ? -1 : 1;
+        const bx = t.x - d.x * 1.25 + perp.x * trackOff * side;
+        const bz = t.z - d.z * 1.25 + perp.z * trackOff * side;
+        this.spawnParticle(bx, 0.12, bz,
+          -d.x * groundSpeed * 0.12 + (Math.random() - 0.5) * 0.8, 0.6 + Math.random() * 0.5,
+          -d.z * groundSpeed * 0.12 + (Math.random() - 0.5) * 0.8,
           0xb9a37e, 0.16, 0.45, -0.4);
       }
     }

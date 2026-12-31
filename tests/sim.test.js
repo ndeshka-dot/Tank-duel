@@ -26,7 +26,7 @@ function run(state, ticks, inputsFn) {
   const s = createMatch({ seed: 7 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
   const hold = { ...emptyInput(), fire: true, aim: Math.PI / 2 };
-  run(s, 60, () => [hold, emptyInput()]);
+  run(s, 80, () => [hold, emptyInput()]);
   assert.ok(s.tanks[0].charging, 'should be charging while fire is held');
   assert.ok(s.tanks[0].charge >= 1, 'charge should reach full');
   stepMatch(s, [emptyInput(), emptyInput()], DT); // release
@@ -44,7 +44,7 @@ function run(state, ticks, inputsFn) {
   const s = createMatch({ seed: 9 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
   const pw = { ...emptyInput(), fire: true, power: true, aim: Math.PI / 2 };
-  run(s, 60, () => [pw, emptyInput()]);
+  run(s, 80, () => [pw, emptyInput()]);
   stepMatch(s, [emptyInput(), emptyInput()], DT); // release
   assert.ok(s.tanks[0].wp <= 100 - TURRETS.railgun.powerCost + 1);
   const ev = s.events.find(e => e.type === 'railgun');
@@ -86,7 +86,7 @@ function run(state, ticks, inputsFn) {
 {
   const s = createMatch({ seed: 99 });
   const m0 = {}, m1 = {};
-  for (let i = 0; i < 60 * 40; i++) {
+  for (let i = 0; i < 60 * 80; i++) {
     const i0 = computeBotInput(s, 0, 'officer', m0);
     const i1 = computeBotInput(s, 1, 'ace', m1);
     stepMatch(s, [i0, i1], DT);
@@ -106,7 +106,7 @@ function run(state, ticks, inputsFn) {
   const before0 = s.tanks[0].turretAngle;
   const before1 = s.tanks[1].turretAngle;
   const manual = { ...emptyInput(), turretDelta: 1 };
-  run(s, 30, () => [emptyInput(), manual]);
+  run(s, 60, () => [emptyInput(), manual]);
   assert.ok(Math.abs(s.tanks[0].turretAngle - before0) < 1e-9, 'idle turret should not rotate');
   assert.ok(Math.abs(wrapDiff(s.tanks[1].turretAngle - before1)) > 1.5, 'manual turret should rotate');
 }
@@ -127,11 +127,11 @@ function run(state, ticks, inputsFn) {
   const s = createMatch({ seed: 13 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
   const hold = { ...emptyInput(), fire: true, aim: Math.PI / 2 };
-  run(s, 60, () => [hold, emptyInput()]);
+  run(s, 80, () => [hold, emptyInput()]);
   stepMatch(s, [emptyInput(), emptyInput()], DT); // release toward obstacle at (-9,0)
   assert.equal(s.tanks[1].hp, s.tanks[1].maxHp, 'beam should be blocked by the obstacle');
   s.tanks[0].z = 13; s.tanks[1].z = 13; // clear northern lane
-  run(s, 120, () => [hold, emptyInput()]);
+  run(s, 420, () => [hold, emptyInput()]);
   stepMatch(s, [emptyInput(), emptyInput()], DT); // release
   assert.ok(s.tanks[1].hp < s.tanks[1].maxHp, 'beam should damage the enemy in a clear lane');
 }

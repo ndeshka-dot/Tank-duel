@@ -42,8 +42,8 @@ export const TURRETS = {
   railgun: {
     // Tanki-style railgun: hold fire to charge, release to loose a piercing beam.
     id: 'railgun', name: 'Олд Рейлган M3', desc: 'Держите огонь для зарядки, отпустите — луч пробивает танк насквозь',
-    damage: 34, powerDamage: 58, wpCost: 16, powerCost: 40,
-    cooldown: 0.85, powerCooldown: 1.5, chargeTime: 0.8, range: 70, hitscan: true,
+    damage: 45, powerDamage: 75, wpCost: 16, powerCost: 40,
+    cooldown: 5.8, powerCooldown: 6.4, chargeTime: 1.1, range: 70, hitscan: true,
     speed: 400, powerSpeed: 400,
     splash: 0, powerSplash: 0, color: 0xffd27a,
   },
@@ -93,6 +93,8 @@ function makeTank(index, loadout, name) {
     charge: 0,
     charging: false,
     chargePower: false,
+    speedCur: 0,
+    turnCur: 0,
     alive: true,
     recoil: 0,
     hitFlash: 0,
@@ -146,7 +148,7 @@ export function resetRound(state) {
     t.hullAngle = sp.angle; t.turretAngle = sp.angle;
     t.hp = t.maxHp = hull.hp;
     t.wp = t.maxWp = 100;
-    t.fireCd = 0; t.charge = 0; t.charging = false; t.chargePower = false;
+    t.fireCd = 0; t.charge = 0; t.charging = false; t.chargePower = false; t.speedCur = 0; t.turnCur = 0;
     t.alive = true; t.recoil = 0; t.hitFlash = 0;
   }
 }
@@ -261,13 +263,32 @@ function fireRailgunBeam(state, tank, turret) {
   if (foe && foe.alive) {
     const rx = foe.x - ox, rz = foe.z - oz;
     const tca = rx * dir.x + rz * dir.z;
+    const base = power ? turret.powerDamage : turret.damage;
+    const fullDamage = Math.round(base * (0.4 + 0.6 * charge));
     if (tca > 0 && tca < tWall) {
       const px = ox + dir.x * tca, pz = oz + dir.z * tca;
       if (Math.hypot(foe.x - px, foe.z - pz) < foe.radius + 0.35) {
         hitTank = foe.index;
         len = tca;
-        const base = power ? turret.powerDamage : turret.damage;
-        damage = Math.round(base * (0.4 + 0.6 * charge));
+        damage = fullDamage;
+      }
+    }
+    if (hitTank < 0) {
+      // The barrel itself is solid: sample points along the enemy barrel segment
+      const fdir = dirFromAngle(foe.turretAngle);
+      const barrelLen = 2.0 + foe.radius * 0.3;
+      for (let dLen = 1.0; dLen <= barrelLen; dLen += 0.25) {
+        const bx = foe.x + fdir.x * dLen, bz = foe.z + fdir.z * dLen;
+        const brx = bx - ox, brz = bz - oz;
+        const bt = brx * dir.x + brz * dir.z;
+        if (bt <= 0 || bt >= tWall) continue;
+        const px = ox + dir.x * bt, pz = oz + dir.z * bt;
+        if (Math.hypot(bx - px, bz - pz) < 0.42) {
+          hitTank = foe.index;
+          len = bt;
+          damage = Math.round(fullDamage * 0.5);
+          break;
+        }
       }
     }
   }
@@ -308,6 +329,7 @@ function applyDamage(state, tank, amount, attacker) {
   emit(state, { type: 'hit', tank: tank.index, x: tank.x, z: tank.z, damage: amount, hp: tank.hp });
   if (tank.hp <= 0) {
     tank.alive = false;
+    tank.speedCur = 0; tank.turnCur = 0; tank.charging = false; tank.charge = 0;
     tank.deaths++;
     if (attacker !== tank.index && state.tanks[attacker]) state.tanks[attacker].kills++;
     emit(state, { type: 'tankDestroyed', tank: tank.index, by: attacker, x: tank.x, z: tank.z });
@@ -438,24 +460,33 @@ function updateTank(state, tank, input, dt) {
   if (!tank.alive) return;
   const inp = input || emptyInput();
 
+  // Hull inertia: turn rate and ground speed spool up/down instead of snapping
+  const targetTurn = clamp(inp.turn || 0, -1, 1) * hull.turn;
+  tank.turnCur = tank.turnCur || 0;
+  tank.turnCur += clamp(targetTurn - tank.turnCur, -9 * dt, 9 * dt);
   const prevHullAngle = tank.hullAngle;
-  tank.hullAngle = wrapAngle(tank.hullAngle + clamp(inp.turn || 0, -1, 1) * hull.turn * dt);
+  tank.hullAngle = wrapAngle(tank.hullAngle + tank.turnCur * dt);
   const hullDelta = wrapAngle(tank.hullAngle - prevHullAngle);
   const move = clamp(inp.move || 0, -1, 1);
+  const targetSpeed = move >= 0 ? move * hull.speed : move * hull.speed * 0.68;
+  tank.speedCur = tank.speedCur || 0;
+  const accelerating = Math.sign(targetSpeed) === Math.sign(tank.speedCur)
+    && Math.abs(targetSpeed) > Math.abs(tank.speedCur);
+  const accel = accelerating ? 13 : 26;
+  tank.speedCur += clamp(targetSpeed - tank.speedCur, -accel * dt, accel * dt);
   const dir = dirFromAngle(tank.hullAngle);
-  const speed = move >= 0 ? hull.speed : hull.speed * 0.68;
-  tank.x += dir.x * move * speed * dt;
-  tank.z += dir.z * move * speed * dt;
+  tank.x += dir.x * tank.speedCur * dt;
+  tank.z += dir.z * tank.speedCur * dt;
 
   if (typeof inp.aim === 'number' && Number.isFinite(inp.aim)) {
     // Mouse aim: absolute world direction, turret traverses toward the point
     const diff = wrapAngle(inp.aim - tank.turretAngle);
-    const maxStep = 8.2 * dt;
+    const maxStep = 3.6 * dt;
     tank.turretAngle = wrapAngle(tank.turretAngle + clamp(diff, -maxStep, maxStep));
   } else {
     // Relative turret control: turning the hull carries the turret with it
     tank.turretAngle = wrapAngle(tank.turretAngle + hullDelta
-      + clamp(inp.turretDelta || 0, -1, 1) * 4.2 * dt);
+      + clamp(inp.turretDelta || 0, -1, 1) * 2.0 * dt);
   }
 
   tank.wp = Math.min(tank.maxWp, tank.wp + hull.wpRegen * dt);
@@ -547,7 +578,7 @@ export function snapshot(state) {
       hp: Math.round(t.hp), maxHp: t.maxHp,
       wp: Math.round(t.wp), maxWp: t.maxWp,
       alive: t.alive, recoil: +t.recoil.toFixed(3), hitFlash: +t.hitFlash.toFixed(3),
-      charge: +(t.charge || 0).toFixed(3), charging: !!t.charging,
+      charge: +(t.charge || 0).toFixed(3), charging: !!t.charging, speedCur: +(t.speedCur || 0).toFixed(3),
       kills: t.kills,
     })),
     shells: state.shells.map(s => ({
