@@ -523,7 +523,11 @@ export class World3D {
     this.camera = new THREE.PerspectiveCamera(55, container.clientWidth / Math.max(1, container.clientHeight), 0.5, 180);
     this.camTarget = new THREE.Vector3(0, 0, 0);
     this.camPos = new THREE.Vector3(0, 28, 24);
-    this.zoomDist = 11; // mouse-wheel camera distance (6 close .. 22 high above)
+    // --- Camera parameters (dolly rig, FOV is CONSTANT — pure dolly, no zoom) ---
+    this.camRadiusTarget = 11; // CameraMovementRadius: wheel dolly distance (6..24)
+    this.camRadius = 11;       // smoothed current radius
+    this.camFollowSpeed = 5;   // CameraMovementSpeed: position follow rate (1/s)
+    this.camTargetSpeed = 8;   // look-target follow rate (1/s)
     this.shake = 0;
     this.menuCamera = true;
     this.time = 0;
@@ -983,9 +987,11 @@ export class World3D {
     this.guideMat.color.setHex(aimColor === 0xffc85c ? 0xffd27a : aimColor);
   }
 
+  // Wheel = Dolly In/Out: physically moves the camera along its view axis
+  // (perspective changes), FOV stays fixed — no optical zoom anywhere.
   addZoom(deltaY) {
     const step = Math.sign(deltaY) * (Math.abs(deltaY) > 40 ? 1.3 : 0.5);
-    this.zoomDist = clamp((this.zoomDist || 11) + step, 6, 22);
+    this.camRadiusTarget = clamp((this.camRadiusTarget || 11) + step, 6, 24);
   }
 
   updateCamera(tanks, dt, local2p, ownIndex) {
@@ -1002,27 +1008,49 @@ export class World3D {
       const tx = (a.x + b.x) * 0.5;
       const tz = (a.z + b.z) * 0.5;
       const sep = Math.hypot(a.x - b.x, a.z - b.z);
-      const height = clamp((23 + sep * 0.62) * ((this.zoomDist || 11) / 11), 14, 55);
+      const height = clamp((23 + sep * 0.62) * ((this.camRadiusTarget || 11) / 11), 14, 55);
       desiredPos = new THREE.Vector3(tx, height, tz + height * 0.72);
       desiredTarget = new THREE.Vector3(tx, 0, tz - 1.2);
     } else if (a || b) {
-      // Third-person chase camera behind the player's own tank (hull direction).
       const own = (ownIndex === 1 ? b : a) || a || b;
-      const d = dirFromAngle(own.turretAngle);
-      const zd = this.zoomDist || 11;
-      desiredPos = new THREE.Vector3(
-        clamp(own.x - d.x * zd, -36, 36),
-        2.2 + zd * 0.38,
-        clamp(own.z - d.z * zd, -30, 30),
-      );
-      desiredTarget = new THREE.Vector3(own.x + d.x * 5, 0.9, own.z + d.z * 5);
+      if (own && !own.alive) {
+        // Trigger DEATH: the camera loses player control — wide two-tank shot
+        // with a slow drift (cutscene framing), until respawn.
+        const tx = (a.x + b.x) * 0.5;
+        const tz = (a.z + b.z) * 0.5;
+        desiredPos = new THREE.Vector3(tx + Math.sin(this.time * 0.15) * 5, 27, tz + 21);
+        desiredTarget = new THREE.Vector3(tx, 0, tz - 1);
+      } else {
+        // Third-person dolly rig behind the player's own tank, along the gun.
+        const d = dirFromAngle(own.turretAngle);
+        // Smooth the radius so wheel steps become a physical dolly glide.
+        this.camRadius += ((this.camRadiusTarget || 11) - (this.camRadius || 11)) * (1 - Math.exp(-dt * 6));
+        // Trigger WARMUP (CameraAimPosition): while the barrel charges, the
+        // rig dollies slightly in and the look point shifts down the barrel.
+        const warming = own.gunState === 'warmup';
+        const r = (this.camRadius || 11) * (warming ? 0.88 : 1);
+        // Tilt: the farther the dolly, the higher the angle (plan view);
+        // close in = low angle, more presence.
+        const tNorm = clamp((r - 6) / 18, 0, 1);
+        const tilt = (24 + tNorm * 18) * Math.PI / 180;
+        const back = r * Math.cos(tilt);
+        const up = 1.1 + r * Math.sin(tilt);
+        desiredPos = new THREE.Vector3(
+          clamp(own.x - d.x * back, -38, 38),
+          up,
+          clamp(own.z - d.z * back, -32, 32),
+        );
+        const aimOff = warming ? 7 : 5;
+        desiredTarget = new THREE.Vector3(own.x + d.x * aimOff, 0.9, own.z + d.z * aimOff);
+      }
     } else {
       desiredPos = new THREE.Vector3(0, 25, 18);
       desiredTarget = new THREE.Vector3(0, 0, -1.2);
     }
-    const k = 1 - Math.exp(-dt * 5);
+    const k = 1 - Math.exp(-dt * (this.camFollowSpeed || 5));
+    const kT = 1 - Math.exp(-dt * (this.camTargetSpeed || 8));
     this.camPos.lerp(desiredPos, k);
-    this.camTarget.lerp(desiredTarget, k);
+    this.camTarget.lerp(desiredTarget, kT);
     this.shake = Math.max(0, this.shake - dt * 2.2);
     const sx = (Math.random() - 0.5) * this.shake;
     const sy = (Math.random() - 0.5) * this.shake;
