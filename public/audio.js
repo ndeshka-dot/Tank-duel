@@ -5,8 +5,15 @@ export class AudioEngine {
     this.ctx = null;
     this.muted = false;
     this.noiseBuffer = null;
-    this.shotSample = null;
-    this.sampleTried = false;
+    this.samples = {};
+    this.sampleTried = {};
+    this.master = null;
+    this.engineOn = false;
+    this.wasMoving = false;
+    this.loopsStarted = false;
+    this.idleGain = null; this.driveGain = null; this.turretGain = null;
+    this.idleSrc = null; this.driveSrc = null; this.turretSrc = null;
+    this.idleOsc = null; this.driveOsc = null;
   }
 
   ensure() {
@@ -20,15 +27,25 @@ export class AudioEngine {
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuffer = buf;
-      this.loadShotSample();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 1;
+      this.master.connect(this.ctx.destination);
+      this.loadSamples();
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
     return this.ctx;
   }
 
+  out() {
+    return this.master || (this.ctx && this.ctx.destination);
+  }
+
   toggle() {
     this.muted = !this.muted;
     if (!this.muted) this.ensure();
+    if (this.ctx && this.master) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 1, this.ctx.currentTime, 0.03);
+    }
     return this.muted;
   }
 
@@ -44,7 +61,7 @@ export class AudioEngine {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(gain, t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(flt).connect(g).connect(ctx.destination);
+    src.connect(flt).connect(g).connect(this.master || ctx.destination);
     src.start(t);
     src.stop(t + dur + 0.02);
     return { src, flt, g, t };
@@ -61,7 +78,7 @@ export class AudioEngine {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(gain, t + 0.005);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g).connect(ctx.destination);
+    osc.connect(g).connect(this.master || ctx.destination);
     osc.start(t);
     osc.stop(t + dur + 0.02);
   }
@@ -72,28 +89,177 @@ export class AudioEngine {
     if (power) this.tone(420, 90, 0.14, 0.09, 'sawtooth');
   }
 
-  // Optional authentic Tanki shot recording: drop it at
-  // public/sounds/railgun-shot.mp3 and it is used automatically.
-  loadShotSample() {
-    if (this.sampleTried || !this.ctx) return;
-    this.sampleTried = true;
-    fetch('sounds/railgun-shot.mp3')
-      .then(r => { if (!r.ok) throw new Error('no sample'); return r.arrayBuffer(); })
-      .then(ab => this.ctx.decodeAudioData(ab))
-      .then(buf => { this.shotSample = buf; })
-      .catch(() => { this.shotSample = null; });
+  // Authentic Tanki recordings live in public/sounds/ (see README.txt there).
+  // Anything missing falls back to synthesized sounds below.
+  loadSamples() {
+    const defs = {
+      railgun: 'sounds/railgun-shot.mp3',      // выстрел рельсы
+      idle: 'sounds/engine-idle.mp3',          // танк стоит на месте
+      engineMove: 'sounds/engine-start-move.mp3', // танк начал ехать
+      drive: 'sounds/engine-drive.mp3',        // танк едет (loop)
+      engineStart: 'sounds/engine-start.mp3',  // двигатель запущен
+      engineStop: 'sounds/engine-stop.mp3',    // двигатель остановлен
+      turret: 'sounds/turret.mp3',             // поворот башни (loop)
+    };
+    for (const [key, url] of Object.entries(defs)) this.loadSample(key, url);
   }
 
-  playShotSample(power = false) {
+  loadSample(key, url) {
+    if (this.samples[key] || this.sampleTried[key] || !this.ctx) return;
+    this.sampleTried[key] = true;
+    fetch(url)
+      .then(r => { if (!r.ok) throw new Error('no sample ' + url); return r.arrayBuffer(); })
+      .then(ab => this.ctx.decodeAudioData(ab))
+      .then(buf => { this.samples[key] = buf; })
+      .catch(() => {});
+  }
+
+  playOneShot(key, vol = 1, synth = null) {
     const ctx = this.ensure();
-    if (!ctx || !this.shotSample) return false;
-    const src = ctx.createBufferSource();
-    src.buffer = this.shotSample;
-    const g = ctx.createGain();
-    g.gain.value = power ? 1.0 : 0.85;
-    src.connect(g).connect(ctx.destination);
-    src.start();
-    return true;
+    if (!ctx) return false;
+    const buf = this.samples[key];
+    if (buf) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      g.gain.value = vol;
+      src.connect(g).connect(this.out());
+      src.start();
+      return true;
+    }
+    if (synth) synth(vol);
+    return false;
+  }
+
+  synthStarter(v = 1) {
+    this.tone(38, 58, 0.55, 0.16 * v, 'square');
+    this.noise(0.5, 0.08 * v, 300, 'lowpass');
+    this.tone(95, 70, 0.18, 0.10 * v, 'triangle', 0.5);
+  }
+
+  synthRev(v = 1) {
+    this.tone(68, 155, 0.45, 0.13 * v, 'sawtooth');
+    this.noise(0.4, 0.06 * v, 900, 'lowpass');
+  }
+
+  synthStop(v = 1) {
+    this.tone(125, 38, 0.55, 0.13 * v, 'sawtooth');
+    this.noise(0.45, 0.06 * v, 500, 'lowpass');
+  }
+
+  startLoops() {
+    if (this.loopsStarted || !this.ctx) return;
+    this.loopsStarted = true;
+    const ctx = this.ctx;
+    const mkGain = () => {
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      g.connect(this.out());
+      return g;
+    };
+    this.idleGain = mkGain();
+    this.driveGain = mkGain();
+    this.turretGain = mkGain();
+
+    const loopBuffer = (key, gainNode) => {
+      const src = ctx.createBufferSource();
+      src.buffer = this.samples[key];
+      src.loop = true;
+      src.connect(gainNode);
+      src.start();
+      return src;
+    };
+
+    // Idle loop (or synthesized rumble)
+    if (this.samples.idle) {
+      this.idleSrc = loopBuffer('idle', this.idleGain);
+    } else {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 52;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 220;
+      o.connect(f).connect(this.idleGain);
+      o.start();
+      this.idleOsc = o;
+    }
+
+    // Driving loop (or synthesized engine + road noise)
+    if (this.samples.drive) {
+      this.driveSrc = loopBuffer('drive', this.driveGain);
+    } else {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 84;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 540;
+      o.connect(f).connect(this.driveGain);
+      o.start();
+      this.driveOsc = o;
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      n.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 700;
+      bp.Q.value = 0.7;
+      const ng = ctx.createGain();
+      ng.gain.value = 0.35;
+      n.connect(bp).connect(ng).connect(this.driveGain);
+      n.start();
+    }
+
+    // Turret rotation loop (or filtered noise whir)
+    if (this.samples.turret) {
+      this.turretSrc = loopBuffer('turret', this.turretGain);
+    } else {
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      n.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 900;
+      bp.Q.value = 1.6;
+      n.connect(bp).connect(this.turretGain);
+      n.start();
+    }
+  }
+
+  // Drives engine + turret loops from the own tank's live state.
+  updateEngine(st) {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const on = !!st.on;
+    if (on && !this.engineOn) {
+      this.engineOn = true;
+      this.startLoops();
+      this.playOneShot('engineStart', 0.9, v => this.synthStarter(v));
+    } else if (!on && this.engineOn) {
+      this.engineOn = false;
+      this.wasMoving = false;
+      this.playOneShot('engineStop', 0.8, v => this.synthStop(v));
+    }
+    if (!this.loopsStarted) return;
+    const t = ctx.currentTime;
+    const speed = Math.abs(st.speed || 0);
+    if (on && speed > 1.1 && !this.wasMoving) {
+      this.wasMoving = true;
+      this.playOneShot('engineMove', 0.85, v => this.synthRev(v));
+    } else if (speed < 0.35) {
+      this.wasMoving = false;
+    }
+    const moving = this.wasMoving || speed > 0.6;
+    this.idleGain.gain.setTargetAtTime(on && !moving ? 0.13 : 0, t, 0.15);
+    this.driveGain.gain.setTargetAtTime(on && moving ? 0.17 : 0, t, 0.12);
+    const sf = Math.min(1, speed / 9.6);
+    if (this.driveSrc) this.driveSrc.playbackRate.setTargetAtTime(0.78 + sf * 0.55, t, 0.2);
+    if (this.driveOsc) this.driveOsc.frequency.setTargetAtTime(72 + sf * 68, t, 0.2);
+    if (this.idleOsc && on) this.idleOsc.frequency.setTargetAtTime(50 + sf * 10, t, 0.3);
+    const ts = Math.min(1, Math.abs(st.turretSpeed || 0) / 2.2);
+    this.turretGain.gain.setTargetAtTime(on ? ts * 0.15 : 0, t, 0.05);
+    if (this.turretSrc) this.turretSrc.playbackRate.setTargetAtTime(0.75 + ts * 0.5, t, 0.1);
   }
 
   // Rising charge whine while the barrel warms up (demasks the shooter).
@@ -108,7 +274,7 @@ export class AudioEngine {
   }
 
   railgun(power = false, charge = 1) {
-    if (this.playShotSample(power)) {
+    if (this.playOneShot('railgun', power ? 1.0 : 0.85, null)) {
       this.tone(90, 34, 0.25, power ? 0.10 : 0.07, 'sine');
       return;
     }

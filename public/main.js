@@ -21,6 +21,7 @@ let botMemory = {};
 let matchOverShown = false;
 let acc = 0;
 let prevLocalTanks = null; // tank pose before the last sim tick (render interpolation)
+let prevOwnTurret = null; // for turret-rotation sound speed
 let lastTime = performance.now();
 let wpWarnTimer = 0;
 let lastChargeStage = -1;
@@ -347,6 +348,7 @@ function startLocal(kind) {
   mode = kind;
   acc = 0;
   prevLocalTanks = null;
+  prevOwnTurret = null;
   matchOverShown = false;
   botMemory = {};
   const botLabel = { rookie: 'НОВИЧОК', officer: 'ОФИЦЕР', ace: 'АС' }[botDifficulty] || 'ОФИЦЕР';
@@ -778,10 +780,21 @@ function frame(now) {
     }
     world.updateCamera(view.tanks, dt, mode === 'local2p', ownIndex);
     updateHUD(view, ownIndex);
+    // Engine + turret sounds follow the own tank's live state
+    const ownTank = view.tanks[ownIndex];
+    const turretSpeed = (ownTank && prevOwnTurret !== null && dt > 0)
+      ? clamp(wrapAngle(ownTank.turretAngle - prevOwnTurret) / dt, -6, 6) : 0;
+    if (ownTank) prevOwnTurret = ownTank.turretAngle;
+    audio.updateEngine({
+      on: screen === 'game' && !!(ownTank && ownTank.alive),
+      speed: ownTank ? (ownTank.speedCur || 0) : 0,
+      turretSpeed,
+    });
     const chargeStage = own && own.gunState === 'reload' ? Math.min(4, Math.floor(clamp(own.wp || 0, 0, 100) / 25)) : -1;
     if (chargeStage > lastChargeStage) audio.chargeTone(chargeStage / 4);
     lastChargeStage = chargeStage;
   } else {
+    audio.updateEngine({ on: false, speed: 0, turretSpeed: 0 });
     world.syncEntities([], [], dt);
     world.updateCamera([], dt, false, 0);
   }
