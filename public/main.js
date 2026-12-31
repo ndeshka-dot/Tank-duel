@@ -20,6 +20,7 @@ let botDifficulty = 'officer';
 let botMemory = {};
 let matchOverShown = false;
 let acc = 0;
+let prevLocalTanks = null; // tank pose before the last sim tick (render interpolation)
 let lastTime = performance.now();
 let wpWarnTimer = 0;
 let lastChargeStage = -1;
@@ -37,7 +38,8 @@ const ndc = new THREE.Vector2();
 let currentInput = emptyInput();
 const net = {
   ws: null, status: 'idle', code: '', side: 0,
-  snap: null, prevSnap: null, snapAt: 0, pred: null,
+  snap: null, prevSnap: null, snapAt: 0, pred: null, snapBuf: [],
+  corr: { x: 0, z: 0, hull: 0, turret: 0 },
   self: null, opponent: null, sendTimer: 0,
 };
 
@@ -182,7 +184,7 @@ function updateHUD(view, ownIndex) {
 
   const own = t[ownIndex];
   const turret = own ? TURRETS[own.loadout.turret] : TURRETS.railgun;
-  const wpOk = own && own.wp > 0 && own.gunState !== 'reload';
+  const wpOk = own && own.wp >= (turret.drainPerShot || 50) && own.gunState !== 'reload';
   const banner = $('center-banner');
   const bTitle = $('banner-title'), bKicker = $('banner-kicker'), bSub = $('banner-sub');
   bTitle.classList.remove('lose');
@@ -224,17 +226,18 @@ function updateHUD(view, ownIndex) {
   }
 
   const reloadingOwn = !!(own && own.gunState === 'reload');
+  const lowBalloon = !!(own && own.alive && own.wp < (turret.drainPerShot || 50) && own.gunState !== 'reload');
   $('wp-warning').textContent = reloadingOwn
     ? `БАЛЛОН ЗАРЯЖАЕТСЯ… ${Math.round(own.wp || 0)}%`
-    : 'БАЛЛОН ПУСТ!';
-  $('wp-warning').classList.toggle('hidden', !reloadingOwn && (wpWarnTimer <= 0 || !!wpOk));
+    : lowBalloon ? 'БАЛЛОН НА ЗАРЯДЕ…' : '';
+  $('wp-warning').classList.toggle('hidden', !(reloadingOwn || lowBalloon || (wpWarnTimer > 0 && !wpOk)));
   $('wp-hint-0').textContent = mode === 'local2p'
     ? 'WASD · мышь · ЛКМ / ПКМ' : 'Стрелки/WASD · Z→/X← башня · C исходная';
   $('wp-hint-1').textContent = mode === 'local2p'
     ? 'Стрелки · Z→/X← башня · C исходная · Enter' : `HP ${t[1].hp} · БАЛЛОН ${t[1].wp}`;
   $('controls-hint').innerHTML = mode === 'local2p'
-    ? '<span><b>ИГРОК 1:</b> WASD + мышь + ЛКМ/ПКМ</span><span><b>ИГРОК 2:</b> стрелки — ход · Z→/X← — башня · C — исходная · Enter держать — очередь лучом</span><span><b>ESC</b> меню</span>'
-    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ держать</b> очередь лучом · баллон пуст — перезарядка</span><span><b>ПКМ/SHIFT</b> мощный луч (больше расход)</span><span><b>WASD + мышь</b> тоже работают</span>';
+    ? '<span><b>ИГРОК 1:</b> WASD + мышь + ЛКМ/ПКМ</span><span><b>ИГРОК 2:</b> стрелки — ход · Z→/X← — башня · C — исходная · Enter — выстрел</span><span><b>ESC</b> меню</span>'
+    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел на нажатие · баллон −50% · пуст — перезарядка</span><span><b>ПКМ/SHIFT</b> мощный луч (больше расход)</span><span><b>WASD + мышь</b> тоже работают</span>';
 }
 
 // ---------------------------------------------------------------------------
@@ -341,6 +344,7 @@ function startLocal(kind) {
   connectWS(); // warm up websocket for quick online switch later
   mode = kind;
   acc = 0;
+  prevLocalTanks = null;
   matchOverShown = false;
   botMemory = {};
   const botLabel = { rookie: 'НОВИЧОК', officer: 'ОФИЦЕР', ace: 'АС' }[botDifficulty] || 'ОФИЦЕР';
@@ -393,15 +397,15 @@ function renderGarage() {
   for (const t of Object.values(TURRETS)) {
     const b = document.createElement('button');
     b.className = 'garage-card' + (loadout.turret === t.id ? ' sel' : '');
-    b.innerHTML = `<b>${t.name}</b><small>${t.desc} · урон ${t.damage} · баллон ${Math.round(100 / t.drainPerShot)} выстр.</small>`;
+    b.innerHTML = `<b>${t.name}</b><small>${t.desc} · выстрел ${Math.round(t.damageFrac * 100)}% HP · мощный ${Math.round(t.powerDamageFrac * 100)}% HP · баллон ${Math.round(100 / t.drainPerShot)} выстр.</small>`;
     b.onclick = () => { loadout.turret = t.id; saveLoadout(); renderGarage(); audio.click(); };
     turretList.appendChild(b);
   }
   const h = HULLS[loadout.hull], t = TURRETS[loadout.turret];
   $('stat-hp').style.width = `${clamp(h.hp / 140 * 100, 0, 100)}%`;
   $('stat-speed').style.width = `${clamp(h.speed / 10 * 100, 0, 100)}%`;
-  $('stat-dmg').style.width = `${clamp(t.damage / 30 * 100, 0, 100)}%`;
-  $('stat-wp').style.width = `${clamp(Math.round(100 / t.drainPerShot) / 20 * 100, 0, 100)}%`;
+  $('stat-dmg').style.width = `${clamp(t.damageFrac * 100, 0, 100)}%`;
+  $('stat-wp').style.width = `${clamp(Math.round(100 / t.drainPerShot) / 2 * 100, 0, 100)}%`;
   $('stat-hp-num').textContent = h.hp;
   $('stat-speed-num').textContent = h.speed;
   $('stat-dmg-num').textContent = t.damage;
@@ -473,6 +477,8 @@ function handleNetMsg(msg) {
       net.snap = msg.snapshot;
       net.prevSnap = msg.snapshot;
       net.snapAt = performance.now();
+      net.snapBuf = [{ at: net.snapAt, s: msg.snapshot }];
+      net.corr = { x: 0, z: 0, hull: 0, turret: 0 };
       net.pred = null;
       net.sendTimer = 0;
       matchOverShown = false;
@@ -492,6 +498,9 @@ function handleNetMsg(msg) {
       net.prevSnap = net.snap || msg.s;
       net.snap = msg.s;
       net.snapAt = performance.now();
+      net.snapBuf = net.snapBuf || [];
+      net.snapBuf.push({ at: net.snapAt, s: msg.s });
+      while (net.snapBuf.length > 14) net.snapBuf.shift();
       reconcilePrediction();
       consumeEvents(msg.events, net.side);
       break;
@@ -513,24 +522,30 @@ function initPrediction(tank) {
     speedCur: tank.speedCur || 0, turnCur: 0,
     radius: HULLS[tank.loadout.hull].radius,
   };
+  net.corr = { x: 0, z: 0, hull: 0, turret: 0 };
 }
 
 function reconcilePrediction() {
   const s = net.snap;
   if (!s) return;
   const auth = s.tanks[net.side];
-  if (!net.pred || s.phase === 'countdown' || Math.hypot(auth.x - (net.pred?.x ?? auth.x), auth.z - (net.pred?.z ?? auth.z)) > 3.5) {
+  const p = net.pred;
+  const c = net.corr || (net.corr = { x: 0, z: 0, hull: 0, turret: 0 });
+  if (!p || s.phase === 'countdown'
+    || Math.hypot(auth.x - (p.x + c.x), auth.z - (p.z + c.z)) > 3.5) {
     initPrediction(auth);
     return;
   }
-  const p = net.pred;
-  p.x += (auth.x - p.x) * 0.3;
-  p.z += (auth.z - p.z) * 0.3;
-  p.hullAngle = wrapAngle(p.hullAngle + wrapAngle(auth.hullAngle - p.hullAngle) * 0.3);
-  p.turretAngle = wrapAngle(p.turretAngle + wrapAngle(auth.turretAngle - p.turretAngle) * 0.35);
-  p.wp += (auth.wp - p.wp) * 0.35;
-  p.speedCur = p.speedCur || 0;
-  p.speedCur += ((auth.speedCur || 0) - p.speedCur) * 0.3;
+  // Keep the rendered pose continuous: store the prediction error as an
+  // offset that decays smoothly over the next frames (no visible snap).
+  c.x = clamp((p.x + c.x) - auth.x, -1.2, 1.2);
+  c.z = clamp((p.z + c.z) - auth.z, -1.2, 1.2);
+  c.hull = clamp(wrapAngle(p.hullAngle + c.hull - auth.hullAngle), -0.6, 0.6);
+  c.turret = clamp(wrapAngle(p.turretAngle + c.turret - auth.turretAngle), -0.8, 0.8);
+  p.x = auth.x; p.z = auth.z;
+  p.hullAngle = auth.hullAngle; p.turretAngle = auth.turretAngle;
+  p.wp = auth.wp;
+  p.speedCur = auth.speedCur || 0;
   p.radius = HULLS[auth.loadout.hull].radius;
 }
 
@@ -570,30 +585,44 @@ function stepPrediction(dt, inp) {
 
 function buildOnlineView() {
   const s = net.snap;
-  const prev = net.prevSnap || s;
-  const alpha = clamp((performance.now() - net.snapAt) / 33, 0, 1);
-  const lerp = (a, b) => a + (b - a) * alpha;
-  const lerpAng = (a, b) => a + wrapAngle(b - a) * alpha;
+  const buf = (net.snapBuf && net.snapBuf.length)
+    ? net.snapBuf
+    : [{ at: net.snapAt || performance.now(), s }];
+  const rt = performance.now() - 90; // render slightly in the past: smooth interpolation
+  let a = buf[0], b = buf[buf.length - 1];
+  if (rt <= buf[0].at) { a = buf[0]; b = buf[0]; }
+  else if (rt >= buf[buf.length - 1].at) {
+    b = buf[buf.length - 1];
+    a = buf.length > 1 ? buf[buf.length - 2] : b;
+  } else {
+    for (let i = 0; i < buf.length - 1; i++) {
+      if (rt >= buf[i].at && rt <= buf[i + 1].at) { a = buf[i]; b = buf[i + 1]; break; }
+    }
+  }
+  const span = Math.max(1, b.at - a.at);
+  const alpha = clamp((rt - a.at) / span, 0, 1.3); // slight extrapolation absorbs jitter
+  const lerp = (x, y) => x + (y - x) * alpha;
+  const lerpAng = (x, y) => x + wrapAngle(y - x) * alpha;
   const tanks = s.tanks.map((t, i) => {
     if (i === net.side && net.pred) {
-      return { ...t, x: net.pred.x, z: net.pred.z, hullAngle: net.pred.hullAngle,
-        turretAngle: net.pred.turretAngle, wp: net.pred.wp, speedCur: net.pred.speedCur || 0, speedHint: Math.abs(currentInput.move) > 0 };
+      const c = net.corr || { x: 0, z: 0, hull: 0, turret: 0 };
+      return { ...t, x: net.pred.x + c.x, z: net.pred.z + c.z,
+        hullAngle: wrapAngle(net.pred.hullAngle + c.hull),
+        turretAngle: wrapAngle(net.pred.turretAngle + c.turret),
+        wp: net.pred.wp, speedCur: net.pred.speedCur || 0, speedHint: Math.abs(currentInput.move) > 0 };
     }
-    const pt = prev.tanks[i] || t;
-    return { ...t, x: lerp(pt.x, t.x), z: lerp(pt.z, t.z),
-      hullAngle: lerpAng(pt.hullAngle, t.hullAngle), turretAngle: lerpAng(pt.turretAngle, t.turretAngle),
+    const at = a.s.tanks[i] || t, bt = b.s.tanks[i] || t;
+    return { ...t, x: lerp(at.x, bt.x), z: lerp(at.z, bt.z),
+      hullAngle: lerpAng(at.hullAngle, bt.hullAngle), turretAngle: lerpAng(at.turretAngle, bt.turretAngle),
       speedHint: false };
   });
-  const prevShells = new Map(prev.shells.map(sh => [sh.id, sh]));
-  const shells = s.shells.map(sh => {
-    const ps = prevShells.get(sh.id);
-    return ps ? { ...sh, x: lerp(ps.x, sh.x), z: lerp(ps.z, sh.z) } : sh;
+  const blendEntities = (curr, ea, eb) => curr.map(ent => {
+    const pa = ea.find(e => e.id === ent.id), pb = eb.find(e => e.id === ent.id);
+    if (!pa || !pb) return ent;
+    return { ...ent, x: lerp(pa.x, pb.x), z: lerp(pa.z, pb.z) };
   });
-  const prevPickups = new Map(prev.pickups.map(p => [p.id, p]));
-  const pickups = s.pickups.map(p => {
-    const pp = prevPickups.get(p.id);
-    return pp ? { ...p, x: lerp(pp.x, p.x), z: lerp(pp.z, p.z) } : p;
-  });
+  const shells = blendEntities(s.shells, a.s.shells, b.s.shells);
+  const pickups = blendEntities(s.pickups, a.s.pickups, b.s.pickups);
   return { ...s, tanks, shells, pickups };
 }
 
@@ -667,6 +696,21 @@ $('join-code').addEventListener('input', e => {
 // ---------------------------------------------------------------------------
 // Main loop
 // ---------------------------------------------------------------------------
+function buildLocalView(alpha) {
+  const tanks = state.tanks.map((t, i) => {
+    const p = prevLocalTanks && prevLocalTanks[i];
+    if (!p) return t;
+    const dx = t.x - p.x, dz = t.z - p.z;
+    if (Math.hypot(dx, dz) > 3 || Math.abs(wrapAngle(t.hullAngle - p.hullAngle)) > 1.2) return t; // teleport (round reset)
+    return { ...t,
+      x: p.x + dx * alpha, z: p.z + dz * alpha,
+      hullAngle: wrapAngle(p.hullAngle + wrapAngle(t.hullAngle - p.hullAngle) * alpha),
+      turretAngle: wrapAngle(p.turretAngle + wrapAngle(t.turretAngle - p.turretAngle) * alpha),
+    };
+  });
+  return { ...state, tanks };
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - lastTime) / 1000, 0.1);
@@ -681,6 +725,7 @@ function frame(now) {
     acc += dt;
     let steps = 0;
     while (acc >= DT && steps < 6) {
+      prevLocalTanks = state.tanks.map(t => ({ x: t.x, z: t.z, hullAngle: t.hullAngle, turretAngle: t.turretAngle }));
       currentInput = readInput(0, state.tanks[0]);
       const inp1 = mode === 'bot'
         ? computeBotInput(state, 1, botDifficulty, botMemory)
@@ -692,22 +737,26 @@ function frame(now) {
       acc -= DT;
       steps++;
     }
-    view = state;
+    if (!prevLocalTanks) {
+      prevLocalTanks = state.tanks.map(t => ({ x: t.x, z: t.z, hullAngle: t.hullAngle, turretAngle: t.turretAngle }));
+    }
+    view = buildLocalView(clamp(acc / DT, 0, 1));
     ownIndex = 0;
     if (currentInput.fire && state.phase === 'playing' && state.tanks[0].alive) {
       const tk = state.tanks[0];
-      if (tk.wp <= 0 || tk.gunState === 'reload') wpWarnTimer = 0.55;
+      if (tk.wp < (TURRETS.railgun.drainPerShot || 50) || tk.gunState === 'reload') wpWarnTimer = 0.55;
     }
   } else if (mode === 'online' && net.snap) {
     currentInput = readInput(0, net.snap.tanks[net.side]);
     stepPrediction(dt, currentInput);
+    { const cf = Math.exp(-dt * 7); const c = net.corr; if (c) { c.x *= cf; c.z *= cf; c.hull *= cf; c.turret *= cf; } }
     net.sendTimer -= dt;
     if (net.sendTimer <= 0 && net.ws?.readyState === 1) {
       sendNet({ type: 'input', input: currentInput });
-      net.sendTimer = 1 / 30;
+      net.sendTimer = 1 / 60;
       if (currentInput.fire && net.snap.phase === 'playing') {
         const tk = net.snap.tanks[net.side];
-        if (tk.wp <= 0 || tk.gunState === 'reload') wpWarnTimer = 0.55;
+        if (tk.wp < (TURRETS.railgun.drainPerShot || 50) || tk.gunState === 'reload') wpWarnTimer = 0.55;
       }
     }
     view = buildOnlineView();
@@ -720,7 +769,7 @@ function frame(now) {
     const own = view.tanks[ownIndex];
     const turret = own ? TURRETS[own.loadout.turret] : TURRETS.railgun;
     if (screen === 'game') {
-      world.updateAim(aimPoint, own && own.alive ? own : null, own ? (own.wp > 0 && own.gunState !== 'reload') : false);
+      world.updateAim(aimPoint, own && own.alive ? own : null, own ? (own.wp >= (turret.drainPerShot || 50) && own.gunState !== 'reload') : false);
     } else {
       world.reticle.visible = false;
       world.guide.visible = false;

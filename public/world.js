@@ -277,23 +277,24 @@ class TankModel {
     });
     body.add(hullGroup);
 
-    // Animated tread strips hugging both tracks (the archive hull texture is static)
+    // Animated track boxes embedded in both hull sides: the tread texture
+    // scrolls on them, and because most of each box is buried in the hull
+    // they can never float beside the model like flat strips did.
     {
       const hs = hullTpl.size;
-      const trackLen = Math.min(2.5, hs.z * 0.8);
-      const trackY = hs.y * 0.32;
-      const trackX = hs.x / 2 + 0.015;
+      const trackLen = Math.min(2.45, hs.z * 0.78);
+      const trackH = Math.min(0.34, hs.y * 0.36);
+      const trackW = 0.22;
       for (const side of [1, -1]) {
         const tex = makeTreadTexture();
         const mat = new THREE.MeshStandardMaterial({
           map: tex, roughness: 0.95, metalness: 0.08,
-          polygonOffset: true, polygonOffsetFactor: -2,
         });
-        const plane = new THREE.Mesh(new THREE.PlaneGeometry(trackLen, 0.44), mat);
-        plane.position.set(side * trackX, trackY, -hs.z * 0.04);
-        plane.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-        plane.receiveShadow = true;
-        body.add(plane);
+        const box = new THREE.Mesh(new THREE.BoxGeometry(trackW, trackH, trackLen), mat);
+        box.position.set(side * (hs.x / 2 - trackW / 2 + 0.02), trackH / 2 + 0.02, -hs.z * 0.03);
+        box.castShadow = true;
+        box.receiveShadow = true;
+        body.add(box);
         if (side > 0) this.trackTexR = tex; else this.trackTexL = tex;
       }
     }
