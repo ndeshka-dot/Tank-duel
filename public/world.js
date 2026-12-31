@@ -784,8 +784,14 @@ export class World3D {
           const model = this.tanks[ev.tank];
           if (model) model.triggerFlash();
           this.spawnBeam(ev.x, ev.z, ev.dir, ev.len, ev.power);
-          this.burst(ex, ez, ev.power ? 18 : 12, [0xbdf3ff, 0xffffff, 0xff9b3d],
+          // Piercing beam: impact sparks on the tank it passed through,
+          // then it keeps flying to the wall/obstacle behind it.
+          const hd = (typeof ev.hitDist === 'number' && ev.hitDist >= 0) ? ev.hitDist : ev.len;
+          this.burst(ev.x + d.x * hd, ev.z + d.z * hd, ev.power ? 18 : 12, [0xbdf3ff, 0xffffff, 0xff9b3d],
             ev.power ? 6 : 4.5, ev.hitTank >= 0 ? 0.22 : 0.16, 0.4, 0.85);
+          if (hd < ev.len - 0.05) {
+            this.burst(ex, ez, 8, [0xffe398, 0xffffff, 0xd9902b], 3.5, 0.14, 0.4, 0.85);
+          }
           this.spawnRing(ex, ez, ev.power ? 0xffa43b : 0x9fe8ff, ev.power ? 2.6 : 1.7, 0.35);
           if (ev.tank === ownIndex) this.shake = Math.max(this.shake, ev.power ? 0.5 : 0.32);
           break;
@@ -920,11 +926,14 @@ export class World3D {
       m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive, t.charge || 0);
       m.updatePlate(t);
       m.flashTime = Math.max(0, m.flashTime - dt);
-      // Barrel glow pulsing while the balloon reloads (no whole-turret reddening)
-      const reloading = t.gunState === 'reload';
-      const lvl = reloading ? clamp((t.wp || 0) / 100, 0, 1) : 0;
-      const demask = reloading ? clamp(0.2 + 0.45 * lvl + Math.sin(this.time * 30) * 0.15 * lvl, 0, 0.8) : 0;
+      // Warmup flash at the barrel tip: grows and flickers while the railgun
+      // charges up — this demasks the shooter, exactly like classic Tanki.
+      const warming = t.gunState === 'warmup';
+      const w01 = warming ? clamp(t.warmup01 || 0, 0, 1) : 0;
+      const demask = warming ? clamp(0.15 + 0.65 * w01 + Math.sin(this.time * 42) * 0.18 * w01, 0, 0.95) : 0;
       m.flash.material.opacity = Math.max(m.flashTime > 0 ? m.flashTime / 0.11 : 0, demask);
+      const flashScale = warming ? 1.1 + w01 * 1.7 : 1.8;
+      m.flash.scale.set(flashScale, flashScale, 1);
       // Animated treads + dust kicked up under each track
       const groundSpeed = t.speedCur || 0;
       m.animateTracks(t.alive ? groundSpeed : 0, dt);
@@ -948,7 +957,9 @@ export class World3D {
     this.guide.visible = !!aimPoint && !!ownTank;
     if (!aimPoint || !ownTank) return;
     this.reticle.position.set(aimPoint.x, 0.06, aimPoint.z);
-    this.reticleMat.color.setHex(canFire ? 0xffc85c : 0xe0553c);
+    const aimColor = (canFire === true || canFire === 'ready') ? 0xffc85c
+      : canFire === 'warmup' ? 0xff9b3d : 0xe0553c;
+    this.reticleMat.color.setHex(aimColor);
     const ang = Math.atan2(aimPoint.x - ownTank.x, aimPoint.z - ownTank.z);
     const d = dirFromAngle(ang);
     let len = 12;
@@ -966,7 +977,7 @@ export class World3D {
     pos.setXYZ(1, ownTank.x + d.x * len, 0.85, ownTank.z + d.z * len);
     pos.needsUpdate = true;
     this.guide.computeLineDistances();
-    this.guideMat.color.setHex(canFire ? 0xffd27a : 0xe0553c);
+    this.guideMat.color.setHex(aimColor === 0xffc85c ? 0xffd27a : aimColor);
   }
 
   updateCamera(tanks, dt, local2p, ownIndex) {
