@@ -277,21 +277,21 @@ class TankModel {
     });
     body.add(hullGroup);
 
-    // Animated track boxes embedded in both hull sides: the tread texture
-    // scrolls on them, and because most of each box is buried in the hull
-    // they can never float beside the model like flat strips did.
+    // Animated track boxes embedded low in both hull sides, below the side
+    // fuel drums: the tread texture scrolls on them without covering the
+    // drums or floating beside the model like flat strips did.
     {
       const hs = hullTpl.size;
-      const trackLen = Math.min(2.45, hs.z * 0.78);
-      const trackH = Math.min(0.34, hs.y * 0.36);
-      const trackW = 0.22;
+      const trackLen = Math.min(2.2, hs.z * 0.72);
+      const trackH = Math.min(0.26, hs.y * 0.28);
+      const trackW = 0.2;
       for (const side of [1, -1]) {
         const tex = makeTreadTexture();
         const mat = new THREE.MeshStandardMaterial({
           map: tex, roughness: 0.95, metalness: 0.08,
         });
         const box = new THREE.Mesh(new THREE.BoxGeometry(trackW, trackH, trackLen), mat);
-        box.position.set(side * (hs.x / 2 - trackW / 2 + 0.02), trackH / 2 + 0.02, -hs.z * 0.03);
+        box.position.set(side * (hs.x / 2 - trackW / 2 + 0.01), trackH / 2 + 0.015, -hs.z * 0.02);
         box.castShadow = true;
         box.receiveShadow = true;
         body.add(box);
@@ -302,7 +302,9 @@ class TankModel {
     // Turret pivot sits on the hull "mount" marker from the archive model.
     const pivot = new THREE.Group();
     const m = hullTpl.mount || new THREE.Vector3(0, 1.0, 0);
-    pivot.position.set(m.x, Math.max(0.5, m.y * 0.88), m.z);
+    // Sit the turret on the hull top line: on the Hornet the mount marker is
+    // lower than the deck, which used to sink the turret into the hull texture.
+    pivot.position.set(m.x, Math.max(m.y * 0.88, hullTpl.size.y - 0.03), m.z);
     body.add(pivot);
     this.turretPivot = pivot;
 
@@ -521,6 +523,7 @@ export class World3D {
     this.camera = new THREE.PerspectiveCamera(55, container.clientWidth / Math.max(1, container.clientHeight), 0.5, 180);
     this.camTarget = new THREE.Vector3(0, 0, 0);
     this.camPos = new THREE.Vector3(0, 28, 24);
+    this.zoomDist = 11; // mouse-wheel camera distance (6 close .. 22 high above)
     this.shake = 0;
     this.menuCamera = true;
     this.time = 0;
@@ -980,6 +983,11 @@ export class World3D {
     this.guideMat.color.setHex(aimColor === 0xffc85c ? 0xffd27a : aimColor);
   }
 
+  addZoom(deltaY) {
+    const step = Math.sign(deltaY) * (Math.abs(deltaY) > 40 ? 1.3 : 0.5);
+    this.zoomDist = clamp((this.zoomDist || 11) + step, 6, 22);
+  }
+
   updateCamera(tanks, dt, local2p, ownIndex) {
     this.time += dt;
     const a = tanks[0], b = tanks[1];
@@ -994,17 +1002,18 @@ export class World3D {
       const tx = (a.x + b.x) * 0.5;
       const tz = (a.z + b.z) * 0.5;
       const sep = Math.hypot(a.x - b.x, a.z - b.z);
-      const height = clamp(23 + sep * 0.62, 23, 40);
+      const height = clamp((23 + sep * 0.62) * ((this.zoomDist || 11) / 11), 14, 55);
       desiredPos = new THREE.Vector3(tx, height, tz + height * 0.72);
       desiredTarget = new THREE.Vector3(tx, 0, tz - 1.2);
     } else if (a || b) {
       // Third-person chase camera behind the player's own tank (hull direction).
       const own = (ownIndex === 1 ? b : a) || a || b;
       const d = dirFromAngle(own.turretAngle);
+      const zd = this.zoomDist || 11;
       desiredPos = new THREE.Vector3(
-        clamp(own.x - d.x * 10.5, -30, 30),
-        6.4,
-        clamp(own.z - d.z * 10.5, -24, 24),
+        clamp(own.x - d.x * zd, -36, 36),
+        2.2 + zd * 0.38,
+        clamp(own.z - d.z * zd, -30, 30),
       );
       desiredTarget = new THREE.Vector3(own.x + d.x * 5, 0.9, own.z + d.z * 5);
     } else {

@@ -44,9 +44,9 @@ export const TURRETS = {
     // up and demasks the shooter) -> automatic instant piercing shot -> long
     // reload. One shot per press; damage is a fraction of the target's max HP.
     id: 'railgun', name: 'Олд Рейлган M3', desc: 'Разогрев и один пробивающий выстрел на половину HP врага, длинная перезарядка',
-    damageFrac: 0.5, powerDamageFrac: 0.75,
-    warmupTime: 0.6, powerWarmupTime: 0.8,
-    reloadTime: 5, powerReloadTime: 6.5, range: 70, hitscan: true,
+    damageFrac: 0.5,
+    warmupTime: 0.6,
+    reloadTime: 5, range: 70, hitscan: true,
     speed: 400, powerSpeed: 400,
     splash: 0, powerSplash: 0, color: 0xffd27a,
   },
@@ -265,7 +265,7 @@ function fireRailgunBeam(state, tank, turret, power) {
   if (foe && foe.alive) {
     const rx = foe.x - ox, rz = foe.z - oz;
     const tca = rx * dir.x + rz * dir.z;
-    const frac = power ? (turret.powerDamageFrac ?? 0.75) : (turret.damageFrac ?? 0.5);
+    const frac = turret.damageFrac ?? 0.5;
     const fullDamage = Math.max(1, Math.round(foe.maxHp * frac));
     if (tca > 0 && tca < tWall) {
       const px = ox + dir.x * tca, pz = oz + dir.z * tca;
@@ -333,7 +333,7 @@ function updateRailgun(state, tank, inp, dt) {
       tank.warmupLeft = 0;
       tank.warmup01 = 0;
       tank.wp = 0; // WP bar now shows reload progress filling back up
-      tank.reloadDur = power ? (turret.powerReloadTime || 6.5) : (turret.reloadTime || 5);
+      tank.reloadDur = turret.reloadTime || 5;
     }
     return;
   }
@@ -351,9 +351,10 @@ function updateRailgun(state, tank, inp, dt) {
 
   // READY: a fresh press starts the warmup; releasing early never cancels it.
   if (pressed) {
-    const power = !!inp.power;
+    // No powered variant: Shift/RMB no longer change the shot.
+    const power = false;
     tank.warmupPower = power;
-    tank.warmupDur = power ? (turret.powerWarmupTime || 0.8) : (turret.warmupTime || 0.6);
+    tank.warmupDur = turret.warmupTime || 0.6;
     tank.warmupLeft = tank.warmupDur;
     tank.warmup01 = 0;
     tank.gunState = 'warmup';
@@ -517,16 +518,10 @@ function updateTank(state, tank, input, dt) {
   tank.x += dir.x * tank.speedCur * dt;
   tank.z += dir.z * tank.speedCur * dt;
 
-  if (typeof inp.aim === 'number' && Number.isFinite(inp.aim)) {
-    // Mouse aim: absolute world direction, turret traverses toward the point
-    const diff = wrapAngle(inp.aim - tank.turretAngle);
-    const maxStep = 3.6 * dt;
-    tank.turretAngle = wrapAngle(tank.turretAngle + clamp(diff, -maxStep, maxStep));
-  } else {
-    // Relative turret control: turning the hull carries the turret with it
-    tank.turretAngle = wrapAngle(tank.turretAngle + hullDelta
-      + clamp(inp.turretDelta || 0, -1, 1) * 2.0 * dt);
-  }
+  // Turret is keyboard-driven only (Z/X) — mouse aim is gone. Turning the
+  // hull carries the turret with it, preserving the relative angle.
+  tank.turretAngle = wrapAngle(tank.turretAngle + hullDelta
+    + clamp(inp.turretDelta || 0, -1, 1) * 2.0 * dt);
 
   tank.fireCd = Math.max(0, tank.fireCd - dt);
   tank.recoil = Math.max(0, tank.recoil - dt * 2.4);
@@ -702,20 +697,17 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
   const predZ = foe.z + fdir.z * foeHull.speed * leadTime * 0.55;
   const targetAngle = angleTo(predX - me.x, predZ - me.z);
   memory.desiredAngle = wrapAngle(memory.desiredAngle + wrapAngle(targetAngle - memory.desiredAngle) * clamp(cfg.reaction * 3, 0.08, 0.6));
-  inp.aim = wrapAngle(memory.desiredAngle + (Math.random() - 0.5) * cfg.aimJitter);
+  const aimTarget = wrapAngle(memory.desiredAngle + (Math.random() - 0.5) * cfg.aimJitter);
+  // Keyboard-style turret traverse (no mouse aim in the sim anymore)
+  inp.turretDelta = clamp(wrapAngle(aimTarget - me.turretAngle) * 3.5, -1, 1);
 
-  const aimError = Math.abs(wrapAngle(inp.aim - angleTo(dx, dz)));
+  const aimError = Math.abs(wrapAngle(aimTarget - angleTo(dx, dz)));
   // Canonical railgun: tap fire to start the warmup; the beam fires on its
   // own after the delay, so press only when ready with the aim settled.
   if (los && aimError < 0.10 + cfg.inaccuracy && me.gunState === 'ready'
     && state.tick >= (memory.nextShotTick || 0)) {
-    const killShot = foe.hp <= foe.maxHp * (turret.powerDamageFrac || 0.75);
-    const wantPower = killShot || (directDist < 20 && Math.random() < 0.15);
     inp.fire = true;
-    inp.power = wantPower;
-    const cycle = wantPower
-      ? (turret.powerWarmupTime || 0.8) + (turret.powerReloadTime || 6.5)
-      : (turret.warmupTime || 0.6) + (turret.reloadTime || 5);
+    const cycle = (turret.warmupTime || 0.6) + (turret.reloadTime || 5);
     memory.nextShotTick = state.tick + Math.round((cycle + 0.4) * 60);
   }
   return inp;
