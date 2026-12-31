@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { TDSLoader } from '/vendor/TDSLoader.js';
-import { ARENA, HULLS, TURRETS, wrapAngle, dirFromAngle, clamp } from '/shared/sim.js';
+import { TDSLoader } from './vendor/TDSLoader.js';
+import { ARENA, HULLS, TURRETS, wrapAngle, dirFromAngle, clamp } from './shared/sim.js';
 
 const TEAM_COLORS = [0x3c86d8, 0xd9533c];
 const TEAM_ACCENTS = [0xa8d6ff, 0xffc19c];
@@ -168,8 +168,8 @@ function makeTreadTexture() {
 async function combinedTankTexture(dir) {
   const texLoader = new THREE.TextureLoader();
   const [light, details] = await Promise.all([
-    texLoader.loadAsync(`/models/${dir}/lightmap.jpg`),
-    texLoader.loadAsync(`/models/${dir}/details.png`),
+    texLoader.loadAsync(`models/${dir}/lightmap.jpg`),
+    texLoader.loadAsync(`models/${dir}/details.png`),
   ]);
   const c = document.createElement('canvas');
   c.width = light.image.width;
@@ -187,7 +187,7 @@ async function combinedTankTexture(dir) {
 async function prepareModelTemplate(dir, mainName, helperNames, targetLength, pivotFromRear = null) {
   const loader = new TDSLoader();
   loader.readMap = () => new THREE.Texture(); // archive textures are wired manually below
-  const loaded = await loader.loadAsync(`/models/${dir}/object.3ds`);
+  const loaded = await loader.loadAsync(`models/${dir}/object.3ds`);
 
   let mainMesh = null;
   const helpers = {};

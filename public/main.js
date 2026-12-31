@@ -3,9 +3,9 @@ import {
   DT, ARENA, HULLS, TURRETS, DEFAULT_LOADOUT, sanitizeLoadout,
   createMatch, stepMatch, emptyInput, computeBotInput,
   clamp, wrapAngle, angleTo, dirFromAngle, resolveTankCollisions,
-} from '/shared/sim.js';
-import { AudioEngine } from '/audio.js';
-import { World3D } from '/world.js';
+} from './shared/sim.js';
+import { AudioEngine } from './audio.js';
+import { World3D } from './world.js';
 
 const $ = id => document.getElementById(id);
 const audio = new AudioEngine();
@@ -422,6 +422,10 @@ function setOnlineStatus(text, err = false) {
 }
 
 function connectWS() {
+  if (location.hostname.endsWith('github.io')) {
+    setOnlineStatus('Онлайн недоступен на статическом сайте — доступны бот и локальный режим.');
+    return;
+  }
   if (net.ws && (net.ws.readyState === 0 || net.ws.readyState === 1)) return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const ws = new WebSocket(`${proto}//${location.host}`);
