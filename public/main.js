@@ -22,6 +22,7 @@ let matchOverShown = false;
 let acc = 0;
 let lastTime = performance.now();
 let wpWarnTimer = 0;
+let lastChargeStage = -1;
 let lastSoundAt = {};
 
 const keys = new Set();
@@ -109,6 +110,9 @@ function consumeEvents(events, ownIndex) {
     switch (ev.type) {
       case 'fire':
         playThrottled('fire', () => audio.fire(ev.power), 60);
+        break;
+      case 'railgun':
+        playThrottled('railgun', () => audio.railgun(ev.power, ev.charge), 30);
         break;
       case 'bounce':
         playThrottled('bounce', () => audio.bounce(), 60);
@@ -219,14 +223,18 @@ function updateHUD(view, ownIndex) {
     }
   }
 
-  $('wp-warning').classList.toggle('hidden', wpWarnTimer <= 0 || !!wpOk);
+  const chargingOwn = !!(own && own.charging);
+  $('wp-warning').textContent = chargingOwn
+    ? `РЕЛЬСА ЗАРЯЖАЕТСЯ… ${Math.round((own.charge || 0) * 100)}%`
+    : 'НЕТ ЗАРЯДА WP!';
+  $('wp-warning').classList.toggle('hidden', !chargingOwn && (wpWarnTimer <= 0 || !!wpOk));
   $('wp-hint-0').textContent = mode === 'local2p'
-    ? 'WASD · мышь · ЛКМ / ПКМ' : 'Стрелки/WASD · Z/X башня · C исходная';
+    ? 'WASD · мышь · ЛКМ / ПКМ' : 'Стрелки/WASD · Z→/X← башня · C исходная';
   $('wp-hint-1').textContent = mode === 'local2p'
-    ? 'Стрелки · Z/X башня · C исходная · Enter' : `HP ${t[1].hp} · WP ${t[1].wp}`;
+    ? 'Стрелки · Z→/X← башня · C исходная · Enter' : `HP ${t[1].hp} · WP ${t[1].wp}`;
   $('controls-hint').innerHTML = mode === 'local2p'
-    ? '<span><b>ИГРОК 1:</b> WASD + мышь + ЛКМ/ПКМ</span><span><b>ИГРОК 2:</b> стрелки — ход · Z/X — башня · C — исходная · Enter — огонь</span><span><b>ESC</b> меню</span>'
-    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня ←/→</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел</span><span><b>ПКМ/SHIFT</b> мощный (WP)</span><span><b>WASD + мышь</b> тоже работают</span>';
+    ? '<span><b>ИГРОК 1:</b> WASD + мышь + ЛКМ/ПКМ</span><span><b>ИГРОК 2:</b> стрелки — ход · Z→/X← — башня · C — исходная · Enter держать — заряд</span><span><b>ESC</b> меню</span>'
+    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ держать</b> заряд · отпустить — выстрел рельсы</span><span><b>ПКМ/SHIFT</b> мощный (WP)</span><span><b>WASD + мышь</b> тоже работают</span>';
 }
 
 // ---------------------------------------------------------------------------
@@ -242,8 +250,8 @@ function readInput(side, tank) {
       - ((keys.has('KeyS') || (arrows && keys.has('ArrowDown'))) ? 1 : 0);
     inp.turn = ((keys.has('KeyA') || (arrows && keys.has('ArrowLeft'))) ? 1 : 0)
       - ((keys.has('KeyD') || (arrows && keys.has('ArrowRight'))) ? 1 : 0);
-    const turretLeft = keys.has('KeyQ') || (!arrows ? false : keys.has('KeyZ'));
-    const turretRight = keys.has('KeyE') || (!arrows ? false : keys.has('KeyX'));
+    const turretLeft = keys.has('KeyQ') || (!arrows ? false : keys.has('KeyX'));
+    const turretRight = keys.has('KeyE') || (!arrows ? false : keys.has('KeyZ'));
     const resetTurret = arrows && tank && (keys.has('KeyC') || performance.now() < turretResetUntil);
     if (resetTurret) {
       // C: turret back to its initial position (aligned with the hull)
@@ -264,8 +272,8 @@ function readInput(side, tank) {
       // C: turret back to its initial position (aligned with the hull)
       inp.aim = tank.hullAngle;
     } else {
-      const turretLeft = keys.has('KeyZ') || keys.has('Comma');
-      const turretRight = keys.has('KeyX') || keys.has('Period');
+      const turretLeft = keys.has('KeyX') || keys.has('Comma');
+      const turretRight = keys.has('KeyZ') || keys.has('Period');
       inp.turretDelta = (turretRight ? 1 : 0) - (turretLeft ? 1 : 0);
     }
     inp.fire = keys.has('Enter') || keys.has('Numpad0') || keys.has('Slash');
@@ -525,7 +533,9 @@ function stepPrediction(dt, inp) {
   if (!p || !s || s.phase !== 'playing') return;
   const auth = s.tanks[net.side];
   const hull = HULLS[auth.loadout.hull];
+  const prevHull = p.hullAngle;
   p.hullAngle = wrapAngle(p.hullAngle + clamp(inp.turn, -1, 1) * hull.turn * dt);
+  const hullDelta = wrapAngle(p.hullAngle - prevHull);
   const dir = dirFromAngle(p.hullAngle);
   const move = clamp(inp.move, -1, 1);
   const speed = move >= 0 ? hull.speed : hull.speed * 0.68;
@@ -534,8 +544,8 @@ function stepPrediction(dt, inp) {
   if (typeof inp.aim === 'number') {
     const diff = wrapAngle(inp.aim - p.turretAngle);
     p.turretAngle = wrapAngle(p.turretAngle + clamp(diff, -8.2 * dt, 8.2 * dt));
-  } else if (inp.turretDelta) {
-    p.turretAngle = wrapAngle(p.turretAngle + clamp(inp.turretDelta, -1, 1) * 4.2 * dt);
+  } else {
+    p.turretAngle = wrapAngle(p.turretAngle + hullDelta + clamp(inp.turretDelta || 0, -1, 1) * 4.2 * dt);
   }
   p.wp = Math.min(100, p.wp + hull.wpRegen * dt);
   resolveTankCollisions({
@@ -706,6 +716,9 @@ function frame(now) {
     }
     world.updateCamera(view.tanks, dt, mode === 'local2p', ownIndex);
     updateHUD(view, ownIndex);
+    const chargeStage = own && own.charging ? Math.floor(clamp(own.charge || 0, 0, 1) * 4) : -1;
+    if (chargeStage > lastChargeStage) audio.chargeTone(chargeStage / 4);
+    lastChargeStage = chargeStage;
   } else {
     world.syncEntities([], [], dt);
     world.updateCamera([], dt, false, 0);

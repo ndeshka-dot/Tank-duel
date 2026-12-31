@@ -40,10 +40,12 @@ export const HULLS = {
 
 export const TURRETS = {
   railgun: {
-    id: 'railgun', name: 'Олд Рейлган M3', desc: 'Точный выстрел и мощный разгонный удар за WP',
-    damage: 24, powerDamage: 46, wpCost: 17, powerCost: 42,
-    cooldown: 0.72, powerCooldown: 1.25, speed: 40, powerSpeed: 50,
-    splash: 1.5, powerSplash: 2.8, color: 0xffd27a,
+    // Tanki-style railgun: hold fire to charge, release to loose a piercing beam.
+    id: 'railgun', name: 'Олд Рейлган M3', desc: 'Держите огонь для зарядки, отпустите — луч пробивает танк насквозь',
+    damage: 34, powerDamage: 58, wpCost: 16, powerCost: 40,
+    cooldown: 0.85, powerCooldown: 1.5, chargeTime: 0.8, range: 70, hitscan: true,
+    speed: 400, powerSpeed: 400,
+    splash: 0, powerSplash: 0, color: 0xffd27a,
   },
 };
 
@@ -88,6 +90,9 @@ function makeTank(index, loadout, name) {
     wp: 100, maxWp: 100,
     radius: hull.radius,
     fireCd: 0,
+    charge: 0,
+    charging: false,
+    chargePower: false,
     alive: true,
     recoil: 0,
     hitFlash: 0,
@@ -141,7 +146,8 @@ export function resetRound(state) {
     t.hullAngle = sp.angle; t.turretAngle = sp.angle;
     t.hp = t.maxHp = hull.hp;
     t.wp = t.maxWp = 100;
-    t.fireCd = 0; t.alive = true; t.recoil = 0; t.hitFlash = 0;
+    t.fireCd = 0; t.charge = 0; t.charging = false; t.chargePower = false;
+    t.alive = true; t.recoil = 0; t.hitFlash = 0;
   }
 }
 
@@ -206,56 +212,92 @@ export function hasLineOfSight(ax, az, bx, bz) {
   return true;
 }
 
-function fireShell(state, tank, input) {
-  const turret = TURRETS[tank.loadout.turret];
-  const power = !!input.power && tank.wp >= turret.powerCost;
-  const cost = power ? turret.powerCost : turret.wpCost;
-  if (tank.wp < cost || tank.fireCd > 0) return false;
-  tank.wp -= cost;
-  tank.fireCd = power ? turret.powerCooldown : turret.cooldown;
-  tank.recoil = power ? 0.55 : 0.32;
-  const dir = dirFromAngle(tank.turretAngle);
-  const muzzle = 1.55 + tank.radius * 0.42;
-  const sx = tank.x + dir.x * muzzle;
-  const sz = tank.z + dir.z * muzzle;
-  const speed = power ? turret.powerSpeed : turret.speed;
-  const shell = {
-    id: ++state.nextShellId,
-    owner: tank.index,
-    x: sx, z: sz,
-    vx: dir.x * speed, vz: dir.z * speed,
-    life: 2.6,
-    bounces: 0,
-    maxBounces: power ? 2 : 2,
-    power,
-    damage: power ? turret.powerDamage : turret.damage,
-    splash: power ? turret.powerSplash : turret.splash,
-    radius: power ? 0.28 : 0.19,
-  };
-  state.shells.push(shell);
-  emit(state, {
-    type: 'fire', tank: tank.index, shellId: shell.id, x: sx, z: sz,
-    dir: tank.turretAngle, power, owner: tank.index,
-  });
-  return true;
+// --- Railgun: hold fire to charge, release to loose a piercing beam ---
+function rayNearestBlock(ox, oz, dx, dz, maxDist) {
+  let best = maxDist;
+  // Arena walls (inner faces)
+  if (dx > 1e-9) best = Math.min(best, (ARENA.halfW - 0.05 - ox) / dx);
+  else if (dx < -1e-9) best = Math.min(best, (-ARENA.halfW + 0.05 - ox) / dx);
+  if (dz > 1e-9) best = Math.min(best, (ARENA.halfD - 0.05 - oz) / dz);
+  else if (dz < -1e-9) best = Math.min(best, (-ARENA.halfD + 0.05 - oz) / dz);
+  // Obstacles as AABBs (slab test)
+  for (const ob of ARENA.obstacles) {
+    const minx = ob.x - ob.w / 2, maxx = ob.x + ob.w / 2;
+    const minz = ob.z - ob.d / 2, maxz = ob.z + ob.d / 2;
+    let tmin = 0, tmax = Infinity;
+    if (Math.abs(dx) < 1e-9) { if (ox < minx || ox > maxx) continue; }
+    else {
+      let t1 = (minx - ox) / dx, t2 = (maxx - ox) / dx;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    }
+    if (Math.abs(dz) < 1e-9) { if (oz < minz || oz > maxz) continue; }
+    else {
+      let t1 = (minz - oz) / dz, t2 = (maxz - oz) / dz;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    }
+    if (tmax >= tmin && tmin > 0) best = Math.min(best, tmin);
+  }
+  return Math.max(0, best);
 }
 
-function explodeShell(state, shell, hitTank) {
-  emit(state, {
-    type: 'explosion', x: shell.x, z: shell.z,
-    power: shell.power, splash: shell.splash, owner: shell.owner,
-    direct: hitTank !== undefined && hitTank !== null ? hitTank.index : -1,
-  });
-  for (const tank of state.tanks) {
-    if (!tank.alive) continue;
-    const d = Math.hypot(tank.x - shell.x, tank.z - shell.z);
-    let dmg = 0;
-    if (tank.index === hitTank?.index) dmg = shell.damage;
-    else if (d < shell.splash + tank.radius) {
-      const falloff = 1 - clamp((d - tank.radius) / (shell.splash + 0.01), 0, 1);
-      dmg = Math.round(shell.damage * 0.5 * falloff);
+function fireRailgunBeam(state, tank, turret) {
+  const power = !!tank.chargePower;
+  const charge = clamp(tank.charge || 0, 0, 1);
+  const cost = power ? turret.powerCost : turret.wpCost;
+  tank.wp = Math.max(0, tank.wp - cost);
+  tank.fireCd = power ? turret.powerCooldown : turret.cooldown;
+  tank.recoil = power ? 0.7 : 0.45;
+  const dir = dirFromAngle(tank.turretAngle);
+  const muzzle = 1.7 + tank.radius * 0.42;
+  const ox = tank.x + dir.x * muzzle;
+  const oz = tank.z + dir.z * muzzle;
+  const tWall = rayNearestBlock(ox, oz, dir.x, dir.z, turret.range || 70);
+  const foe = state.tanks[1 - tank.index];
+  let hitTank = -1;
+  let len = tWall;
+  let damage = 0;
+  if (foe && foe.alive) {
+    const rx = foe.x - ox, rz = foe.z - oz;
+    const tca = rx * dir.x + rz * dir.z;
+    if (tca > 0 && tca < tWall) {
+      const px = ox + dir.x * tca, pz = oz + dir.z * tca;
+      if (Math.hypot(foe.x - px, foe.z - pz) < foe.radius + 0.35) {
+        hitTank = foe.index;
+        len = tca;
+        const base = power ? turret.powerDamage : turret.damage;
+        damage = Math.round(base * (0.4 + 0.6 * charge));
+      }
     }
-    if (dmg > 0) applyDamage(state, tank, dmg, shell.owner);
+  }
+  emit(state, {
+    type: 'railgun', tank: tank.index, x: ox, z: oz,
+    dir: tank.turretAngle, len, power, charge, hitTank,
+  });
+  if (hitTank >= 0 && damage > 0) applyDamage(state, foe, damage, tank.index);
+}
+
+function updateRailgun(state, tank, inp, dt) {
+  const turret = TURRETS[tank.loadout.turret];
+  if (inp.fire) {
+    if (!tank.charging) {
+      const power = !!inp.power;
+      const cost = power ? turret.powerCost : turret.wpCost;
+      if (tank.fireCd <= 0 && tank.wp >= cost) {
+        tank.charging = true;
+        tank.chargePower = power;
+        tank.charge = 0;
+      }
+    }
+    if (tank.charging) {
+      tank.charge = Math.min(1, tank.charge + dt / (turret.chargeTime || 0.8));
+    }
+  } else if (tank.charging) {
+    fireRailgunBeam(state, tank, turret);
+    tank.charging = false;
+    tank.charge = 0;
+    tank.chargePower = false;
   }
 }
 
@@ -323,7 +365,7 @@ function updateShells(state, dt) {
       s.bounces++;
       emit(state, { type: 'bounce', x: s.x, z: s.z, power: s.power });
       if (s.bounces > s.maxBounces) {
-        explodeShell(state, s, null);
+        emit(state, { type: 'explosion', x: s.x, z: s.z, power: s.power, splash: 0, owner: s.owner, direct: -1 });
         state.shells.splice(i, 1);
         continue;
       }
@@ -336,7 +378,8 @@ function updateShells(state, dt) {
       if (dist2(s.x, s.z, tank.x, tank.z) <= rr * rr) { hit = tank; break; }
     }
     if (hit) {
-      explodeShell(state, s, hit);
+      emit(state, { type: 'explosion', x: s.x, z: s.z, power: s.power, splash: s.splash, owner: s.owner, direct: hit.index });
+      applyDamage(state, hit, s.damage, s.owner);
       state.shells.splice(i, 1);
     }
   }
@@ -395,7 +438,9 @@ function updateTank(state, tank, input, dt) {
   if (!tank.alive) return;
   const inp = input || emptyInput();
 
+  const prevHullAngle = tank.hullAngle;
   tank.hullAngle = wrapAngle(tank.hullAngle + clamp(inp.turn || 0, -1, 1) * hull.turn * dt);
+  const hullDelta = wrapAngle(tank.hullAngle - prevHullAngle);
   const move = clamp(inp.move || 0, -1, 1);
   const dir = dirFromAngle(tank.hullAngle);
   const speed = move >= 0 ? hull.speed : hull.speed * 0.68;
@@ -403,12 +448,14 @@ function updateTank(state, tank, input, dt) {
   tank.z += dir.z * move * speed * dt;
 
   if (typeof inp.aim === 'number' && Number.isFinite(inp.aim)) {
-    // Smooth turret traverse toward desired aim angle
+    // Mouse aim: absolute world direction, turret traverses toward the point
     const diff = wrapAngle(inp.aim - tank.turretAngle);
     const maxStep = 8.2 * dt;
     tank.turretAngle = wrapAngle(tank.turretAngle + clamp(diff, -maxStep, maxStep));
-  } else if (inp.turretDelta) {
-    tank.turretAngle = wrapAngle(tank.turretAngle + clamp(inp.turretDelta, -1, 1) * 4.2 * dt);
+  } else {
+    // Relative turret control: turning the hull carries the turret with it
+    tank.turretAngle = wrapAngle(tank.turretAngle + hullDelta
+      + clamp(inp.turretDelta || 0, -1, 1) * 4.2 * dt);
   }
 
   tank.wp = Math.min(tank.maxWp, tank.wp + hull.wpRegen * dt);
@@ -417,7 +464,7 @@ function updateTank(state, tank, input, dt) {
   tank.hitFlash = Math.max(0, tank.hitFlash - dt);
   resolveTankCollisions(state, tank);
 
-  if (inp.fire) fireShell(state, tank, inp);
+  updateRailgun(state, tank, inp, dt);
 }
 
 export function stepMatch(state, inputs, dt = DT) {
@@ -500,6 +547,7 @@ export function snapshot(state) {
       hp: Math.round(t.hp), maxHp: t.maxHp,
       wp: Math.round(t.wp), maxWp: t.maxWp,
       alive: t.alive, recoil: +t.recoil.toFixed(3), hitFlash: +t.hitFlash.toFixed(3),
+      charge: +(t.charge || 0).toFixed(3), charging: !!t.charging,
       kills: t.kills,
     })),
     shells: state.shells.map(s => ({
@@ -575,10 +623,10 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
   const aligned = Math.abs(hullDiff) < 0.7;
   inp.move = aligned ? (directDist < 5 && los ? -0.45 : 0.95) : 0.25;
 
-  // Aim with lead prediction
+  // Aim with lead prediction (hitscan railgun needs no lead)
   const turret = TURRETS[me.loadout.turret];
   const shellSpeed = turret.speed;
-  const leadTime = clamp(directDist / shellSpeed, 0, 0.9) * cfg.lead;
+  const leadTime = turret.hitscan ? 0 : clamp(directDist / shellSpeed, 0, 0.9) * cfg.lead;
   const foeHull = HULLS[foe.loadout.hull];
   const fdir = dirFromAngle(foe.hullAngle);
   const predX = foe.x + fdir.x * foeHull.speed * leadTime * 0.55;
@@ -590,7 +638,15 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
   const aimError = Math.abs(wrapAngle(inp.aim - angleTo(dx, dz)));
   const wantPower = me.wp > turret.powerCost + 22 && directDist < 20 && (foe.hp < 45 || Math.random() < 0.25);
   const cost = wantPower ? turret.powerCost : turret.wpCost;
-  if (los && aimError < 0.12 + cfg.inaccuracy && me.wp >= cost && me.fireCd <= 0 && Math.random() < cfg.aggression) {
+  if (me.charging) {
+    // Hold to finish the charge; at full charge release to fire the beam
+    if ((me.charge || 0) >= 1) {
+      inp.fire = false;
+    } else {
+      inp.fire = true;
+      inp.power = !!me.chargePower;
+    }
+  } else if (los && aimError < 0.12 + cfg.inaccuracy && me.wp >= cost && me.fireCd <= 0 && Math.random() < cfg.aggression) {
     inp.fire = true;
     inp.power = wantPower;
   }

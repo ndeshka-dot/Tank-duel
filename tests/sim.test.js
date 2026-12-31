@@ -21,13 +21,18 @@ function run(state, ticks, inputsFn) {
   assert.equal(s.tanks[0].wp, 100);
 }
 
-// 2. Firing consumes WP and creates a shell; WP regenerates
+// 2. Railgun: hold to charge, release to fire; costs WP; WP regenerates
 {
   const s = createMatch({ seed: 7 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
-  const fire = { ...emptyInput(), fire: true, aim: Math.PI / 2 };
-  stepMatch(s, [fire, emptyInput()], DT);
-  assert.equal(s.shells.length, 1);
+  const hold = { ...emptyInput(), fire: true, aim: Math.PI / 2 };
+  run(s, 60, () => [hold, emptyInput()]);
+  assert.ok(s.tanks[0].charging, 'should be charging while fire is held');
+  assert.ok(s.tanks[0].charge >= 1, 'charge should reach full');
+  stepMatch(s, [emptyInput(), emptyInput()], DT); // release
+  const ev = s.events.find(e => e.type === 'railgun');
+  assert.ok(ev, 'release should fire the railgun beam');
+  assert.equal(s.tanks[0].charging, false);
   assert.ok(s.tanks[0].wp < 100 - TURRETS.railgun.wpCost + 1);
   const wpAfter = s.tanks[0].wp;
   run(s, 60, () => [emptyInput(), emptyInput()]);
@@ -39,25 +44,36 @@ function run(state, ticks, inputsFn) {
   const s = createMatch({ seed: 9 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
   const pw = { ...emptyInput(), fire: true, power: true, aim: Math.PI / 2 };
-  stepMatch(s, [pw, emptyInput()], DT);
+  run(s, 60, () => [pw, emptyInput()]);
+  stepMatch(s, [emptyInput(), emptyInput()], DT); // release
   assert.ok(s.tanks[0].wp <= 100 - TURRETS.railgun.powerCost + 1);
-  assert.equal(s.shells[0].power, true);
+  const ev = s.events.find(e => e.type === 'railgun');
+  assert.ok(ev && ev.power === true, 'released power beam expected');
 }
 
 // 4. Direct hit lowers HP; enough hits win a round & match
 {
   const s = createMatch({ seed: 11 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
-  let fired = 0;
+  let held = false;
+  let shots = 0;
   for (let i = 0; i < 60 * 90 && s.matchWinner < 0; i++) {
     const t0 = s.tanks[0], t1 = s.tanks[1];
     // Keep both tanks in the clear northern lane (z = 13) for a clean line of fire
     if (s.phase === 'playing') { t0.z = 13; t1.z = 13; }
     const aim = Math.atan2(t1.x - t0.x, t1.z - t0.z);
-    const inp = { ...emptyInput(), aim, fire: t0.fireCd <= 0 && t0.wp >= TURRETS.railgun.wpCost };
-    if (inp.fire) fired++;
+    let fire = false;
+    if (held) {
+      if (t0.charge >= 1) { fire = false; held = false; shots++; }
+      else fire = true;
+    } else if (s.phase === 'playing' && t0.fireCd <= 0 && t0.wp >= TURRETS.railgun.wpCost) {
+      fire = true;
+      held = true;
+    }
+    const inp = { ...emptyInput(), aim, fire };
     stepMatch(s, [inp, emptyInput()], DT);
   }
+  const fired = shots;
   assert.ok(fired > 0, 'should fire');
   assert.equal(s.matchWinner, 0, 'player 0 should win the match');
   run(s, 240, () => [emptyInput(), emptyInput()]);
@@ -93,6 +109,31 @@ function run(state, ticks, inputsFn) {
   run(s, 30, () => [emptyInput(), manual]);
   assert.ok(Math.abs(s.tanks[0].turretAngle - before0) < 1e-9, 'idle turret should not rotate');
   assert.ok(Math.abs(wrapDiff(s.tanks[1].turretAngle - before1)) > 1.5, 'manual turret should rotate');
+}
+
+// 7. Turning the hull carries the turret (relative angle preserved)
+{
+  const s = createMatch({ seed: 3 });
+  run(s, 180, () => [emptyInput(), emptyInput()]);
+  const relBefore = wrapDiff(s.tanks[0].turretAngle - s.tanks[0].hullAngle);
+  const turn = { ...emptyInput(), turn: 1 };
+  run(s, 30, () => [turn, emptyInput()]);
+  const relAfter = wrapDiff(s.tanks[0].turretAngle - s.tanks[0].hullAngle);
+  assert.ok(Math.abs(wrapDiff(relAfter - relBefore)) < 1e-9, 'turret should rotate with the hull');
+}
+
+// 8. Railgun beam is blocked by concrete but damages a tank in a clear lane
+{
+  const s = createMatch({ seed: 13 });
+  run(s, 180, () => [emptyInput(), emptyInput()]);
+  const hold = { ...emptyInput(), fire: true, aim: Math.PI / 2 };
+  run(s, 60, () => [hold, emptyInput()]);
+  stepMatch(s, [emptyInput(), emptyInput()], DT); // release toward obstacle at (-9,0)
+  assert.equal(s.tanks[1].hp, s.tanks[1].maxHp, 'beam should be blocked by the obstacle');
+  s.tanks[0].z = 13; s.tanks[1].z = 13; // clear northern lane
+  run(s, 120, () => [hold, emptyInput()]);
+  stepMatch(s, [emptyInput(), emptyInput()], DT); // release
+  assert.ok(s.tanks[1].hp < s.tanks[1].maxHp, 'beam should damage the enemy in a clear lane');
 }
 
 function wrapDiff(a) {

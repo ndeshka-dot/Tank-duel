@@ -278,7 +278,8 @@ class TankModel {
       o.receiveShadow = true;
       if (o.name === 'turret10') {
         o.material = (Array.isArray(o.material) ? o.material[0] : o.material).clone();
-        o.material.color.setHex(this.index === 0 ? 0xe6f1ff : 0xffe7da);
+        o.material.color.setHex(TEAM_TINTS[this.index]);
+        this.turretMat = o.material;
       }
     });
     recoil.add(turretGroup);
@@ -438,13 +439,17 @@ class TankModel {
     this.plateTex.needsUpdate = true;
   }
 
-  setTransform(x, z, hullAngle, turretAngle, recoil = 0, hitFlash = 0, alive = true) {
+  setTransform(x, z, hullAngle, turretAngle, recoil = 0, hitFlash = 0, alive = true, charge = 0) {
     this.root.position.set(x, 0, z);
     this.root.rotation.y = hullAngle;
     this.turretPivot.rotation.y = wrapAngle(turretAngle - hullAngle);
     this.recoilGroup.position.z = -recoil * 0.7;
     this.bodyMat.emissive.setHex(hitFlash > 0 ? 0x883322 : 0x000000);
     this.bodyMat.emissiveIntensity = hitFlash > 0 ? 0.8 : 0;
+    if (this.turretMat) {
+      this.turretMat.emissive.setHex(charge > 0.02 ? 0xff5a1f : 0x000000);
+      this.turretMat.emissiveIntensity = charge * 0.9;
+    }
     this.body.visible = true;
     this.nameplate.visible = alive;
     if (!alive) {
@@ -621,6 +626,30 @@ export class World3D {
       this.rings.push({ mesh, life: 0, maxLife: 0.5, scale: 1 });
     }
     this.rIndex = 0;
+    this.beams = [];
+    const beamGeo = new THREE.CylinderGeometry(0.055, 0.055, 1, 6, 1, true);
+    for (let i = 0; i < 10; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+      const mesh = new THREE.Mesh(beamGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.beams.push({ mesh, life: 0, maxLife: 0.22 });
+    }
+    this.bIndex = 0;
+  }
+
+  spawnBeam(x, z, angle, len, power) {
+    const b = this.beams[this.bIndex];
+    this.bIndex = (this.bIndex + 1) % this.beams.length;
+    const d = dirFromAngle(angle);
+    b.mesh.visible = true;
+    b.mesh.position.set(x + d.x * len / 2, 0.95, z + d.z * len / 2);
+    const w = power ? 1.9 : 1.15;
+    b.mesh.scale.set(w, Math.max(0.01, len), w);
+    b.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(d.x, 0, d.z));
+    b.mesh.material.color.setHex(power ? 0xffb347 : 0x9fe8ff);
+    b.mesh.material.opacity = 0.95;
+    b.life = b.maxLife = 0.22;
   }
 
   buildReticle() {
@@ -705,6 +734,18 @@ export class World3D {
           this.burst(mx, mz, ev.power ? 16 : 9, ev.power ? [0xffd166, 0xff8c2b, 0x55504a] : [0xffdf94, 0xd8c39c, 0x55504a],
             ev.power ? 4.5 : 3, ev.power ? 0.22 : 0.15, 0.4, 0.85);
           if (ev.tank === ownIndex) this.shake = Math.max(this.shake, ev.power ? 0.32 : 0.16);
+          break;
+        }
+        case 'railgun': {
+          const d = dirFromAngle(ev.dir);
+          const ex = ev.x + d.x * ev.len, ez = ev.z + d.z * ev.len;
+          const model = this.tanks[ev.tank];
+          if (model) model.triggerFlash();
+          this.spawnBeam(ev.x, ev.z, ev.dir, ev.len, ev.power);
+          this.burst(ex, ez, ev.power ? 18 : 12, [0xbdf3ff, 0xffffff, 0xff9b3d],
+            ev.power ? 6 : 4.5, ev.hitTank >= 0 ? 0.22 : 0.16, 0.4, 0.85);
+          this.spawnRing(ex, ez, ev.power ? 0xffa43b : 0x9fe8ff, ev.power ? 2.6 : 1.7, 0.35);
+          if (ev.tank === ownIndex) this.shake = Math.max(this.shake, ev.power ? 0.5 : 0.32);
           break;
         }
         case 'bounce':
@@ -834,10 +875,11 @@ export class World3D {
     for (let i = 0; i < 2; i++) {
       const t = tanks[i], m = this.tanks[i];
       if (!t || !m) continue;
-      m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive);
+      m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive, t.charge || 0);
       m.updatePlate(t);
       m.flashTime = Math.max(0, m.flashTime - dt);
-      m.flash.material.opacity = m.flashTime > 0 ? m.flashTime / 0.11 : 0;
+      const chargeGlow = (t.charge || 0) > 0.7 ? ((t.charge - 0.7) / 0.3) * 0.6 : 0;
+      m.flash.material.opacity = Math.max(m.flashTime > 0 ? m.flashTime / 0.11 : 0, chargeGlow);
       // Dust when moving
       if (t.alive && Math.random() < 0.25 && t.speedHint) {
         const d = dirFromAngle(t.hullAngle);
@@ -894,7 +936,7 @@ export class World3D {
     } else if (a || b) {
       // Third-person chase camera behind the player's own tank (hull direction).
       const own = (ownIndex === 1 ? b : a) || a || b;
-      const d = dirFromAngle(own.hullAngle);
+      const d = dirFromAngle(own.turretAngle);
       desiredPos = new THREE.Vector3(
         clamp(own.x - d.x * 10.5, -30, 30),
         6.4,
@@ -936,6 +978,12 @@ export class World3D {
       const f = 1 - r.life / r.maxLife;
       r.mesh.scale.setScalar(0.25 + r.scale * f);
       r.mesh.material.opacity = 0.75 * (1 - f);
+    }
+    for (const b of this.beams) {
+      if (b.life <= 0) continue;
+      b.life -= dt;
+      if (b.life <= 0) { b.mesh.visible = false; continue; }
+      b.mesh.material.opacity = 0.95 * (b.life / b.maxLife);
     }
   }
 

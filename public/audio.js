@@ -69,6 +69,17 @@ export class AudioEngine {
     if (power) this.tone(420, 90, 0.14, 0.09, 'sawtooth');
   }
 
+  railgun(power = false, charge = 1) {
+    const s = 0.4 + 0.6 * Math.min(1, Math.max(0, charge ?? 1));
+    this.noise(0.30 * s, power ? 0.32 : 0.22, power ? 2600 : 1900, 'highpass');
+    this.tone(power ? 1650 : 1250, 55, 0.30 * s, power ? 0.22 : 0.16, 'sawtooth');
+    this.tone(95, 38, 0.32 * s, 0.18, 'square');
+  }
+
+  chargeTone(level = 0) {
+    this.tone(240 + level * 720, 320 + level * 800, 0.09, 0.045, 'sine');
+  }
+
   bounce() {
     this.tone(1300 + Math.random() * 400, 520, 0.09, 0.055, 'square');
     this.noise(0.06, 0.04, 3200, 'bandpass');
