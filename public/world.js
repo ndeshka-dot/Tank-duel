@@ -460,23 +460,32 @@ class TankModel {
     this.lastPlate = key;
     const g = this.plateCanvas.getContext('2d');
     g.clearRect(0, 0, 256, 72);
-    g.fillStyle = 'rgba(16,18,12,0.78)';
-    g.fillRect(18, 4, 220, 64);
-    g.strokeStyle = this.index === 0 ? '#4b9ce8' : '#e55a42';
-    g.lineWidth = 3;
-    g.strokeRect(18, 4, 220, 64);
-    g.fillStyle = '#f4efdb';
-    g.font = '900 17px "Trebuchet MS", Arial';
+    // Tanki-style floating bars above the tank (see reference screenshots):
+    // name with outline, segmented HP bar (yellow on dark red), charge bar.
+    g.font = '900 16px "Trebuchet MS", Arial';
     g.textAlign = 'center';
-    g.fillText(tank.name.slice(0, 14), 128, 23);
-    // HP
-    g.fillStyle = '#0c0e09'; g.fillRect(28, 31, 200, 11);
-    g.fillStyle = tank.hp / tank.maxHp < 0.3 ? '#e0553c' : '#78c850';
-    g.fillRect(28, 31, 200 * clamp(tank.hp / tank.maxHp, 0, 1), 11);
-    // WP
-    g.fillStyle = '#0c0e09'; g.fillRect(28, 47, 200, 10);
-    g.fillStyle = '#46c6e8';
-    g.fillRect(28, 47, 200 * clamp(tank.wp / tank.maxWp, 0, 1), 10);
+    g.lineWidth = 4;
+    g.strokeStyle = 'rgba(8,10,6,0.9)';
+    const nm = tank.name.slice(0, 14);
+    g.strokeText(nm, 128, 20);
+    g.fillStyle = '#ffffff';
+    g.fillText(nm, 128, 20);
+    const segBar = (x, y, w, h, frac, fill, bg, n) => {
+      g.fillStyle = 'rgba(10,8,6,0.55)';
+      g.fillRect(x - 2, y - 2, w + 4, h + 4);
+      g.fillStyle = bg;
+      g.fillRect(x, y, w, h);
+      g.fillStyle = fill;
+      g.fillRect(x, y, w * clamp(frac, 0, 1), h);
+      g.fillStyle = 'rgba(12,10,8,0.9)';
+      for (let i = 1; i < n; i++) g.fillRect(x + Math.floor(w * i / n), y, 1, h);
+      g.strokeStyle = 'rgba(12,10,8,0.9)';
+      g.lineWidth = 1;
+      g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    };
+    const hpFrac = clamp(tank.hp / tank.maxHp, 0, 1);
+    segBar(33, 27, 190, 10, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#ffc61a', '#7d1c10', 10);
+    segBar(43, 42, 170, 7, clamp(tank.wp / tank.maxWp, 0, 1), '#46c6e8', '#123a4d', 8);
     this.plateTex.needsUpdate = true;
   }
 
@@ -725,6 +734,8 @@ export class World3D {
     this.guideMat = new THREE.LineDashedMaterial({ color: 0xffd27a, dashSize: 0.42, gapSize: 0.28, transparent: true, opacity: 0.45 });
     this.guide = new THREE.Line(guideGeo, this.guideMat);
     this.scene.add(this.guide);
+    this.reticle.visible = false;
+    this.guide.visible = false;
   }
 
   setLoadouts(loadouts) {
@@ -959,39 +970,19 @@ export class World3D {
     }
   }
 
-  updateAim(aimPoint, ownTank, canFire) {
-    this.reticle.visible = !!aimPoint && !!ownTank;
-    this.guide.visible = !!aimPoint && !!ownTank;
-    if (!aimPoint || !ownTank) return;
-    this.reticle.position.set(aimPoint.x, 0.06, aimPoint.z);
-    const aimColor = (canFire === true || canFire === 'ready') ? 0xffc85c
-      : canFire === 'warmup' ? 0xff9b3d : 0xe0553c;
-    this.reticleMat.color.setHex(aimColor);
-    const ang = Math.atan2(aimPoint.x - ownTank.x, aimPoint.z - ownTank.z);
-    const d = dirFromAngle(ang);
-    let len = 12;
-    for (let step = 0.5; step < 15; step += 0.25) {
-      const px = ownTank.x + d.x * step, pz = ownTank.z + d.z * step;
-      if (Math.abs(px) > ARENA.halfW - 0.3 || Math.abs(pz) > ARENA.halfD - 0.3) { len = step; break; }
-      let hit = false;
-      for (const ob of ARENA.obstacles) {
-        if (Math.abs(px - ob.x) < ob.w / 2 + 0.15 && Math.abs(pz - ob.z) < ob.d / 2 + 0.15) { hit = true; break; }
-      }
-      if (hit) { len = step; break; }
-    }
-    const pos = this.guide.geometry.attributes.position;
-    pos.setXYZ(0, ownTank.x + d.x * 1.6, 0.85, ownTank.z + d.z * 1.6);
-    pos.setXYZ(1, ownTank.x + d.x * len, 0.85, ownTank.z + d.z * len);
-    pos.needsUpdate = true;
-    this.guide.computeLineDistances();
-    this.guideMat.color.setHex(aimColor === 0xffc85c ? 0xffd27a : aimColor);
+  updateAim() {
+    // Reticle removed by request: never shown.
+    if (this.reticle) this.reticle.visible = false;
+    if (this.guide) this.guide.visible = false;
   }
 
-  // Wheel = Dolly In/Out: physically moves the camera along its view axis
-  // (perspective changes), FOV stays fixed — no optical zoom anywhere.
+  dollyBy(amount) {
+    this.camRadiusTarget = clamp((this.camRadiusTarget || 11) + amount, 6, 24);
+  }
+
   addZoom(deltaY) {
     const step = Math.sign(deltaY) * (Math.abs(deltaY) > 40 ? 1.3 : 0.5);
-    this.camRadiusTarget = clamp((this.camRadiusTarget || 11) + step, 6, 24);
+    this.dollyBy(step);
   }
 
   updateCamera(tanks, dt, local2p, ownIndex) {
@@ -1025,10 +1016,9 @@ export class World3D {
         const d = dirFromAngle(own.turretAngle);
         // Smooth the radius so wheel steps become a physical dolly glide.
         this.camRadius += ((this.camRadiusTarget || 11) - (this.camRadius || 11)) * (1 - Math.exp(-dt * 6));
-        // Trigger WARMUP (CameraAimPosition): while the barrel charges, the
-        // rig dollies slightly in and the look point shifts down the barrel.
-        const warming = own.gunState === 'warmup';
-        const r = (this.camRadius || 11) * (warming ? 0.88 : 1);
+        // NOTE: no aim/warmup trigger on the rig — the radius is purely
+        // player-controlled (wheel/Q/E), so the height never bobs on a shot.
+        const r = this.camRadius || 11;
         // Tilt: the farther the dolly, the higher the angle (plan view);
         // close in = low angle, more presence.
         const tNorm = clamp((r - 6) / 18, 0, 1);
@@ -1040,7 +1030,7 @@ export class World3D {
           up,
           clamp(own.z - d.z * back, -32, 32),
         );
-        const aimOff = warming ? 7 : 5;
+        const aimOff = 5; // CameraAimPosition: constant point ahead of the barrel
         desiredTarget = new THREE.Vector3(own.x + d.x * aimOff, 0.9, own.z + d.z * aimOff);
       }
     } else {
