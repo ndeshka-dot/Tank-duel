@@ -99,7 +99,6 @@ export class AudioEngine {
       drive: 'sounds/engine-drive.mp3',        // танк едет (loop)
       engineStart: 'sounds/engine-start.mp3',  // двигатель запущен
       engineStop: 'sounds/engine-stop.mp3',    // двигатель остановлен
-      turret: 'sounds/turret.mp3',             // поворот башни (loop)
     };
     for (const [key, url] of Object.entries(defs)) this.loadSample(key, url);
   }
@@ -114,7 +113,7 @@ export class AudioEngine {
       .catch(() => {});
   }
 
-  playOneShot(key, vol = 1, synth = null) {
+  playOneShot(key, vol = 1, synth = null, opts = {}) {
     const ctx = this.ensure();
     if (!ctx) return false;
     const buf = this.samples[key];
@@ -122,9 +121,18 @@ export class AudioEngine {
       const src = ctx.createBufferSource();
       src.buffer = buf;
       const g = ctx.createGain();
-      g.gain.value = vol;
-      src.connect(g).connect(this.out());
-      src.start();
+      const t0 = ctx.currentTime;
+      if (opts.dur) {
+        g.gain.setValueAtTime(vol, t0);
+        g.gain.linearRampToValueAtTime(0.0001, t0 + opts.dur);
+        src.connect(g).connect(this.out());
+        src.start(t0, opts.offset || 0);
+        src.stop(t0 + opts.dur + 0.05);
+      } else {
+        g.gain.value = vol;
+        src.connect(g).connect(this.out());
+        src.start(t0, opts.offset || 0);
+      }
       return true;
     }
     if (synth) synth(vol);
@@ -159,7 +167,6 @@ export class AudioEngine {
     };
     this.idleGain = mkGain();
     this.driveGain = mkGain();
-    this.turretGain = mkGain();
 
     const loopBuffer = (key, gainNode) => {
       const src = ctx.createBufferSource();
@@ -211,20 +218,6 @@ export class AudioEngine {
       n.start();
     }
 
-    // Turret rotation loop (or filtered noise whir)
-    if (this.samples.turret) {
-      this.turretSrc = loopBuffer('turret', this.turretGain);
-    } else {
-      const n = ctx.createBufferSource();
-      n.buffer = this.noiseBuffer;
-      n.loop = true;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 900;
-      bp.Q.value = 1.6;
-      n.connect(bp).connect(this.turretGain);
-      n.start();
-    }
   }
 
   // Drives engine + turret loops from the own tank's live state.
@@ -246,20 +239,17 @@ export class AudioEngine {
     const speed = Math.abs(st.speed || 0);
     if (on && speed > 1.1 && !this.wasMoving) {
       this.wasMoving = true;
-      this.playOneShot('engineMove', 0.85, v => this.synthRev(v));
+      this.playOneShot('engineMove', 0.55, v => this.synthRev(v), { dur: 1.7 });
     } else if (speed < 0.35) {
       this.wasMoving = false;
     }
     const moving = this.wasMoving || speed > 0.6;
-    this.idleGain.gain.setTargetAtTime(on && !moving ? 0.13 : 0, t, 0.15);
-    this.driveGain.gain.setTargetAtTime(on && moving ? 0.17 : 0, t, 0.12);
+    this.idleGain.gain.setTargetAtTime(on && !moving ? 0.09 : 0, t, 0.15);
+    this.driveGain.gain.setTargetAtTime(on && moving ? 0.11 : 0, t, 0.22);
     const sf = Math.min(1, speed / 9.6);
     if (this.driveSrc) this.driveSrc.playbackRate.setTargetAtTime(0.78 + sf * 0.55, t, 0.2);
     if (this.driveOsc) this.driveOsc.frequency.setTargetAtTime(72 + sf * 68, t, 0.2);
     if (this.idleOsc && on) this.idleOsc.frequency.setTargetAtTime(50 + sf * 10, t, 0.3);
-    const ts = Math.min(1, Math.abs(st.turretSpeed || 0) / 2.2);
-    this.turretGain.gain.setTargetAtTime(on ? ts * 0.15 : 0, t, 0.05);
-    if (this.turretSrc) this.turretSrc.playbackRate.setTargetAtTime(0.75 + ts * 0.5, t, 0.1);
   }
 
   // Rising charge whine while the barrel warms up (demasks the shooter).
@@ -274,7 +264,9 @@ export class AudioEngine {
   }
 
   railgun(power = false, charge = 1) {
-    if (this.playOneShot('railgun', power ? 1.0 : 0.85, null)) {
+    // The recording's first ~1s is the charge sound; the bang lands at ~1.05s.
+    // Start 0.98s in so the shot hits exactly with the beam.
+    if (this.playOneShot('railgun', power ? 1.0 : 0.85, null, { offset: 0.98 })) {
       this.tone(90, 34, 0.25, power ? 0.10 : 0.07, 'sine');
       return;
     }

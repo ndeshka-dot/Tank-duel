@@ -6,8 +6,8 @@ Authentic Tanki sounds. Missing files fall back to synthesized WebAudio sounds.
   engine-drive.mp3        Танк едет (loop)
   engine-start.mp3        Двигатель запущен
   engine-stop.mp3         Двигатель остановлен (absent in archive -> synthesized)
-  turret.mp3              Поворот башни (loop)
 
+Note: turret-rotation sound was removed (too high-pitched).
 Source: https://github.com/terminal-cs/TO-Assets
-(Turrets/railgun/railgun.mp3, Turrets/TurretRotation.mp3,
+(Turrets/railgun/railgun.mp3,
 Battle/Sounds/Engines/LegacyTankEngine*.mp3 - legacy Flash-era engine set)

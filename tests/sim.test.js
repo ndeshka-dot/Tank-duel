@@ -59,7 +59,7 @@ function run(state, ticks, inputsFn) {
   assert.equal(beams, 2);
 }
 
-// 3. Powered shot: longer warmup, one beam, longer reload
+// 3. No powered variant anymore: even with the old power flag set, a press fires one normal shot
 {
   const s = createMatch({ seed: 9 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
@@ -71,10 +71,10 @@ function run(state, ticks, inputsFn) {
     stepMatch(s, [emptyInput(), emptyInput()], DT);
     for (const e of s.events) if (e.type === 'railgun') { beams++; if (e.power) powerBeams++; }
   }
-  assert.equal(beams, 1, 'one powered beam after the warmup');
-  assert.equal(powerBeams, 1);
+  assert.equal(beams, 1, 'one normal beam after the warmup');
+  assert.equal(powerBeams, 0, 'Shift/power variant removed');
   assert.equal(s.tanks[0].gunState, 'reload');
-  assert.ok(s.tanks[0].wp < 25, 'power reload (6.5s) just started');
+  assert.ok(s.tanks[0].wp < 40, 'normal 5s reload just started');
 }
 
 // 4. One press fires one beam worth half the target's max HP; enough shots win the match

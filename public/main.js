@@ -28,13 +28,9 @@ let lastChargeStage = -1;
 let lastSoundAt = {};
 
 const keys = new Set();
-const mouse = { x: 0, y: 0, left: false, right: false, moved: false };
-let keyboardAim = false; // true after Z/X/C: keep turret off mouse aim until mouse moves again
+const mouse = { left: false }; // mouse: fire button + wheel zoom only (no turret aim)
 let turretResetUntil = 0;
-let aimPoint = { x: -10, z: 0 };
-const raycaster = new THREE.Raycaster();
-const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const ndc = new THREE.Vector2();
+let aimPoint = { x: -10, z: 0 }; // reticle anchor: always placed ahead of the barrel
 
 let currentInput = emptyInput();
 const net = {
@@ -235,12 +231,12 @@ function updateHUD(view, ownIndex) {
     : '';
   $('wp-warning').classList.toggle('hidden', !(reloadingOwn || (wpWarnTimer > 0 && !wpOk)));
   $('wp-hint-0').textContent = mode === 'local2p'
-    ? 'WASD · мышь · ЛКМ / ПКМ' : 'Стрелки/WASD · Z→/X← башня · C исходная';
+    ? 'WASD · ЛКМ' : 'Стрелки/WASD · Z→/X← башня · C исходная';
   $('wp-hint-1').textContent = mode === 'local2p'
     ? 'Стрелки · Z→/X← башня · C исходная · Enter' : `HP ${t[1].hp} · ЗАРЯД ${t[1].wp}`;
   $('controls-hint').innerHTML = mode === 'local2p'
-    ? '<span><b>ИГРОК 1:</b> WASD + мышь + ЛКМ/ПКМ</span><span><b>ИГРОК 2:</b> стрелки — ход · Z→/X← — башня · C — исходная · Enter — выстрел</span><span><b>ESC</b> меню</span>'
-    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел после разогрева 0,6 с · перезарядка 5 с</span><span><b>ПКМ/SHIFT</b> мощный выстрел 75% HP (дольше разогрев и перезарядка)</span><span><b>WASD + мышь</b> тоже работают</span>';
+    ? '<span><b>ИГРОК 1:</b> WASD + ЛКМ</span><span><b>ИГРОК 2:</b> стрелки — ход · Z→/X← — башня · C — исходная · Enter — выстрел</span><span><b>ESC</b> меню</span>'
+    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел после разогрева 0,6 с · перезарядка 5 с</span><span><b>КОЛЕСО МЫШИ</b> камера ближе/дальше</span><span><b>WASD</b> тоже работают</span>';
 }
 
 // ---------------------------------------------------------------------------
@@ -258,65 +254,41 @@ function readInput(side, tank) {
       - ((keys.has('KeyD') || (arrows && keys.has('ArrowRight'))) ? 1 : 0);
     const turretLeft = keys.has('KeyQ') || (!arrows ? false : keys.has('KeyX'));
     const turretRight = keys.has('KeyE') || (!arrows ? false : keys.has('KeyZ'));
-    const resetTurret = arrows && tank && (keys.has('KeyC') || performance.now() < turretResetUntil);
-    if (resetTurret) {
-      // C: turret back to its initial position (aligned with the hull)
-      keyboardAim = true;
-      inp.aim = tank.hullAngle;
-    } else if (turretLeft || turretRight) {
-      keyboardAim = true;
+    // Turret is keyboard-only (Z/X). C drives it back in line with the hull.
+    if (arrows && tank && (keys.has('KeyC') || performance.now() < turretResetUntil)) {
+      inp.turretDelta = clamp(wrapAngle(tank.hullAngle - tank.turretAngle) * 4, -1, 1);
+    } else {
       inp.turretDelta = (turretRight ? 1 : 0) - (turretLeft ? 1 : 0);
-    } else if (!keyboardAim && mouse.moved && tank) {
-      inp.aim = angleTo(aimPoint.x - tank.x, aimPoint.z - tank.z);
     }
-    inp.fire = mouse.left || mouse.right || keys.has('Space');
-    inp.power = mouse.right || keys.has('ShiftLeft');
+    inp.fire = mouse.left || keys.has('Space');
+    inp.power = false; // powered-shot variant removed
   } else {
     inp.move = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
     inp.turn = (keys.has('ArrowLeft') ? 1 : 0) - (keys.has('ArrowRight') ? 1 : 0);
     if (tank && (keys.has('KeyC') || performance.now() < turretResetUntil)) {
-      // C: turret back to its initial position (aligned with the hull)
-      inp.aim = tank.hullAngle;
+      inp.turretDelta = clamp(wrapAngle(tank.hullAngle - tank.turretAngle) * 4, -1, 1);
     } else {
       const turretLeft = keys.has('KeyX') || keys.has('Comma');
       const turretRight = keys.has('KeyZ') || keys.has('Period');
       inp.turretDelta = (turretRight ? 1 : 0) - (turretLeft ? 1 : 0);
     }
     inp.fire = keys.has('Enter') || keys.has('Numpad0') || keys.has('Slash');
-    inp.power = keys.has('ShiftRight');
+    inp.power = false;
   }
   return inp;
 }
 
-function updateAimPoint() {
-  ndc.set(mouse.x, mouse.y);
-  raycaster.setFromCamera(ndc, world.camera);
-  const p = new THREE.Vector3();
-  if (raycaster.ray.intersectPlane(groundPlane, p)) {
-    aimPoint.x = clamp(p.x, -ARENA.halfW, ARENA.halfW);
-    aimPoint.z = clamp(p.z, -ARENA.halfD, ARENA.halfD);
-  }
-}
-
-window.addEventListener('mousemove', e => {
-  mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
-  mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
-  mouse.moved = true;
-  keyboardAim = false;
-});
 window.addEventListener('mousedown', e => {
   audio.ensure();
   if (screen !== 'game') return;
   if (e.target?.closest?.('button')) return;
   if (e.button === 0) mouse.left = true;
-  if (e.button === 2) mouse.right = true;
 });
 window.addEventListener('mouseup', e => {
   if (e.button === 0) mouse.left = false;
-  if (e.button === 2) mouse.right = false;
 });
 window.addEventListener('contextmenu', e => e.preventDefault());
-window.addEventListener('blur', () => { keys.clear(); mouse.left = mouse.right = false; });
+window.addEventListener('blur', () => { keys.clear(); mouse.left = false; });
 
 window.addEventListener('keydown', e => {
   if (screen === 'game' && ['Enter', 'Space', 'Numpad0'].includes(e.code)) {
@@ -338,6 +310,10 @@ window.addEventListener('keyup', e => {
   keys.delete(e.code);
 });
 window.addEventListener('resize', () => world.resize());
+// Mouse wheel zooms the chase camera (closer / higher above), Tanki-style
+window.addEventListener('wheel', e => {
+  if (screen === 'game') world.addZoom(e.deltaY);
+}, { passive: true });
 
 // ---------------------------------------------------------------------------
 // Local match modes
@@ -370,7 +346,7 @@ function openMenu() {
   net.snap = null;
   net.pred = null;
   matchOverShown = false;
-  keys.clear(); mouse.left = mouse.right = false;
+  keys.clear(); mouse.left = false;
   setScreen('menu');
   audio.click();
 }
@@ -401,7 +377,7 @@ function renderGarage() {
   for (const t of Object.values(TURRETS)) {
     const b = document.createElement('button');
     b.className = 'garage-card' + (loadout.turret === t.id ? ' sel' : '');
-    b.innerHTML = `<b>${t.name}</b><small>${t.desc} · выстрел ${Math.round(t.damageFrac * 100)}% HP · мощный ${Math.round(t.powerDamageFrac * 100)}% HP · разогрев ${t.warmupTime} с · перезарядка ${t.reloadTime} с</small>`;
+    b.innerHTML = `<b>${t.name}</b><small>${t.desc} · выстрел ${Math.round(t.damageFrac * 100)}% HP · разогрев ${t.warmupTime} с · перезарядка ${t.reloadTime} с</small>`;
     b.onclick = () => { loadout.turret = t.id; saveLoadout(); renderGarage(); audio.click(); };
     turretList.appendChild(b);
   }
@@ -720,7 +696,6 @@ function frame(now) {
   const dt = Math.min((now - lastTime) / 1000, 0.1);
   lastTime = now;
   wpWarnTimer = Math.max(0, wpWarnTimer - dt);
-  updateAimPoint();
 
   let view = null;
   let ownIndex = 0;
@@ -773,6 +748,12 @@ function frame(now) {
     const own = view.tanks[ownIndex];
     const turret = own ? TURRETS[own.loadout.turret] : TURRETS.railgun;
     if (screen === 'game') {
+      // No mouse aim: the reticle sits ahead of the barrel, along the turret.
+      if (own && own.alive) {
+        const ad = dirFromAngle(own.turretAngle);
+        aimPoint.x = clamp(own.x + ad.x * 9, -ARENA.halfW, ARENA.halfW);
+        aimPoint.z = clamp(own.z + ad.z * 9, -ARENA.halfD, ARENA.halfD);
+      }
       world.updateAim(aimPoint, own && own.alive ? own : null, own ? (own.gunState || 'ready') : 'reload');
     } else {
       world.reticle.visible = false;
