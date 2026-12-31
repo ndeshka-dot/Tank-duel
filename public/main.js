@@ -30,7 +30,6 @@ let lastSoundAt = {};
 const keys = new Set();
 const mouse = { left: false }; // mouse: fire button + wheel zoom only (no turret aim)
 let turretResetUntil = 0;
-let aimPoint = { x: -10, z: 0 }; // reticle anchor: always placed ahead of the barrel
 
 let currentInput = emptyInput();
 const net = {
@@ -235,8 +234,8 @@ function updateHUD(view, ownIndex) {
   $('wp-hint-1').textContent = mode === 'local2p'
     ? 'Стрелки · Z→/X← башня · C исходная · Enter' : `HP ${t[1].hp} · ЗАРЯД ${t[1].wp}`;
   $('controls-hint').innerHTML = mode === 'local2p'
-    ? '<span><b>ИГРОК 1:</b> WASD + ЛКМ</span><span><b>ИГРОК 2:</b> стрелки — ход · Z→/X← — башня · C — исходная · Enter — выстрел</span><span><b>ESC</b> меню</span>'
-    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел после разогрева 0,6 с · перезарядка 5 с</span><span><b>КОЛЕСО МЫШИ</b> камера ближе/дальше</span><span><b>WASD</b> тоже работают</span>';
+    ? '<span><b>ИГРОК 1:</b> WASD + ЛКМ · башня R/F</span><span><b>ИГРОК 2:</b> стрелки — ход · Z→/X← — башня · C — исходная · Enter — выстрел</span><span><b>ESC</b> меню</span>'
+    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел после разогрева 0,6 с · перезарядка 5 с</span><span><b>Q/E</b> камера ближе/дальше</span><span><b>WASD</b> тоже работают</span>';
 }
 
 // ---------------------------------------------------------------------------
@@ -252,8 +251,9 @@ function readInput(side, tank) {
       - ((keys.has('KeyS') || (arrows && keys.has('ArrowDown'))) ? 1 : 0);
     inp.turn = ((keys.has('KeyA') || (arrows && keys.has('ArrowLeft'))) ? 1 : 0)
       - ((keys.has('KeyD') || (arrows && keys.has('ArrowRight'))) ? 1 : 0);
-    const turretLeft = keys.has('KeyQ') || (!arrows ? false : keys.has('KeyX'));
-    const turretRight = keys.has('KeyE') || (!arrows ? false : keys.has('KeyZ'));
+    // Solo/online turret: X/Z. Local 2P player 1: R/F (Q/E are camera zoom).
+    const turretLeft = arrows ? keys.has('KeyX') : keys.has('KeyF');
+    const turretRight = arrows ? keys.has('KeyZ') : keys.has('KeyR');
     // Turret is keyboard-only (Z/X). C drives it back in line with the hull.
     if (arrows && tank && (keys.has('KeyC') || performance.now() < turretResetUntil)) {
       inp.turretDelta = clamp(wrapAngle(tank.hullAngle - tank.turretAngle) * 4, -1, 1);
@@ -748,16 +748,15 @@ function frame(now) {
     const own = view.tanks[ownIndex];
     const turret = own ? TURRETS[own.loadout.turret] : TURRETS.railgun;
     if (screen === 'game') {
-      // No mouse aim: the reticle sits ahead of the barrel, along the turret.
-      if (own && own.alive) {
-        const ad = dirFromAngle(own.turretAngle);
-        aimPoint.x = clamp(own.x + ad.x * 9, -ARENA.halfW, ARENA.halfW);
-        aimPoint.z = clamp(own.z + ad.z * 9, -ARENA.halfD, ARENA.halfD);
-      }
-      world.updateAim(aimPoint, own && own.alive ? own : null, own ? (own.gunState || 'ready') : 'reload');
+      world.updateAim(); // reticle removed: stays hidden
     } else {
       world.reticle.visible = false;
       world.guide.visible = false;
+    }
+    // Q/E dolly the camera in/out (Tanki-style); the wheel works too.
+    if (screen === 'game') {
+      if (keys.has('KeyQ')) world.dollyBy(-16 * dt);
+      if (keys.has('KeyE')) world.dollyBy(16 * dt);
     }
     world.updateCamera(view.tanks, dt, mode === 'local2p', ownIndex);
     updateHUD(view, ownIndex);
