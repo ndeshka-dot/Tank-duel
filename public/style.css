@@ -248,7 +248,7 @@ body {
 .panel-head #loadout-1 { margin-left: 0; margin-right: auto; }
 .bar-row { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; }
 .bar-tag { font-size: 10px; font-weight: 900; width: 22px; color: #a5e07b; }
-.bar-tag.wp { color: #7be4ff; }
+.bar-tag.wp { color: #7be4ff; width: 48px; }
 .bar-val { font-size: 10px; font-weight: 900; width: 28px; text-align: right; color: #e8e5cf; }
 .bar-track {
   position: relative; flex: 1; height: 13px; background: #10120c;

@@ -43,14 +43,14 @@
     <div id="panel-left" class="tank-panel blue">
       <div class="panel-head"><span class="dot"></span><span id="panel-name-0">ИГРОК 1</span><span id="loadout-0">Васп M3 / Рейлган M3</span></div>
       <div class="bar-row"><span class="bar-tag">HP</span><div class="bar-track"><div id="hp-bar-0" class="bar-fill hp-fill"></div><div class="bar-grid"></div></div><span id="hp-val-0" class="bar-val">104</span></div>
-      <div class="bar-row"><span class="bar-tag wp">WP</span><div class="bar-track"><div id="wp-bar-0" class="bar-fill wp-fill"></div><div class="bar-grid"></div></div><span id="wp-val-0" class="bar-val">100</span></div>
-      <div class="panel-foot"><span id="wp-hint-0">Держать огонь — заряд рельсы</span></div>
+      <div class="bar-row"><span class="bar-tag wp">БАЛЛОН</span><div class="bar-track"><div id="wp-bar-0" class="bar-fill wp-fill"></div><div class="bar-grid"></div></div><span id="wp-val-0" class="bar-val">100</span></div>
+      <div class="panel-foot"><span id="wp-hint-0">Держите огонь — очередь лучом</span></div>
     </div>
 
     <div id="panel-right" class="tank-panel red">
       <div class="panel-head"><span id="loadout-1">Васп M3 / Рейлган M3</span><span id="panel-name-1">ИГРОК 2</span><span class="dot"></span></div>
       <div class="bar-row"><span id="hp-val-1" class="bar-val">104</span><div class="bar-track"><div id="hp-bar-1" class="bar-fill hp-fill"></div><div class="bar-grid"></div></div><span class="bar-tag">HP</span></div>
-      <div class="bar-row"><span id="wp-val-1" class="bar-val">100</span><div class="bar-track"><div id="wp-bar-1" class="bar-fill wp-fill"></div><div class="bar-grid"></div></div><span class="bar-tag wp">WP</span></div>
+      <div class="bar-row"><span id="wp-val-1" class="bar-val">100</span><div class="bar-track"><div id="wp-bar-1" class="bar-fill wp-fill"></div><div class="bar-grid"></div></div><span class="bar-tag wp">БАЛЛОН</span></div>
       <div class="panel-foot right"><span id="wp-hint-1">WASD · мышь · ЛКМ / ПКМ</span></div>
     </div>
 
@@ -58,10 +58,10 @@
     <div id="toast-area"></div>
     <div id="controls-hint">
       <span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span>
-      <span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ держать</b> заряд · отпустить — выстрел</span>
-      <span><b>ПКМ/SHIFT</b> мощный (WP)</span><span><b>WASD + мышь</b> тоже работают</span>
+      <span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ держать</b> очередь лучом · баллон пуст — перезарядка</span>
+      <span><b>ПКМ/SHIFT</b> мощный луч (больше расход)</span><span><b>WASD + мышь</b> тоже работают</span>
     </div>
-    <div id="wp-warning" class="hidden">НЕТ ЗАРЯДА WP!</div>
+    <div id="wp-warning" class="hidden">БАЛЛОН ПУСТ!</div>
   </div>
 
   <!-- ============ ROUND / MATCH BANNERS ============ -->
@@ -127,13 +127,13 @@
             <p>Пока полоска HP не пуста, танк в бою. Подбирайте зелёные ящики ремонта <b>+28 HP</b>.</p>
           </div>
           <div class="info-block">
-            <div class="info-head"><span class="pill wp">WP</span> ЭНЕРГИЯ ОРУДИЯ</div>
-            <p>Рейлган стреляет лучом: <b>держите огонь для зарядки, отпустите — выстрел</b>. Каждый выстрел тратит WP, энергия восстанавливается сама. <b>Мощный выстрел</b> (ПКМ) бьёт сильнее и стоит дороже. Синие кристаллы <b>+45 WP</b>.</p>
+            <div class="info-head"><span class="pill wp">БАЛЛОН</span> ЗАПАС ВЫСТРЕЛОВ</div>
+            <p>Рейлган стреляет <b>очередью лучом</b>, пока хватает баллона: каждый выстрел убавляет его на 5%. Отпустили кнопку — баллон остался на текущем уровне. На нуле — <b>перезарядка до полного за 4 секунды</b>, стрелять нельзя. <b>Мощный выстрел</b> (ПКМ) бьёт сильнее, но тратит вдвое больше. Синие кристаллы <b>+45</b> к баллону.</p>
           </div>
           <div class="info-block controls-list">
             <div class="info-head">УПРАВЛЕНИЕ</div>
-            <p><b>1 игрок:</b> стрелки (или WASD) — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение. Space/ЛКМ держать — заряд рельсы, отпустить — выстрел; ПКМ/Shift — мощный выстрел. Башню также можно вести мышью, при повороте корпуса она едет вместе с ним.</p>
-            <p><b>2 игрок (локально):</b> стрелки — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение, Enter держать — заряд рельсы, отпустить — выстрел, правый Shift — мощный.</p>
+            <p><b>1 игрок:</b> стрелки (или WASD) — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение. Space/ЛКМ держать — очередь лучом, пока не опустеет баллон; ПКМ/Shift — мощный луч. Башню также можно вести мышью, при повороте корпуса она едет вместе с ним.</p>
+            <p><b>2 игрок (локально):</b> стрелки — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение, Enter держать — очередь лучом, правый Shift — мощный луч.</p>
           </div>
           <div class="info-foot">Луч рельсы пробивает танк, но стены блокируют · Победа — 3 фрага</div>
         </div>
@@ -160,7 +160,7 @@
         <div class="stat-line"><span>HP ПРОЧНОСТЬ</span><div class="stat-bar"><i id="stat-hp"></i></div><b id="stat-hp-num">104</b></div>
         <div class="stat-line"><span>СКОРОСТЬ</span><div class="stat-bar"><i id="stat-speed"></i></div><b id="stat-speed-num">7.8</b></div>
         <div class="stat-line"><span>УРОН</span><div class="stat-bar"><i id="stat-dmg"></i></div><b id="stat-dmg-num">20</b></div>
-        <div class="stat-line"><span>WP / ЗАРЯД</span><div class="stat-bar"><i id="stat-wp"></i></div><b id="stat-wp-num">15</b></div>
+        <div class="stat-line"><span>ВЫСТРЕЛОВ В БАЛЛОНЕ</span><div class="stat-bar"><i id="stat-wp"></i></div><b id="stat-wp-num">20</b></div>
       </div>
       <div class="btn-row">
         <button id="garage-apply" class="btn primary">ГОТОВО</button>

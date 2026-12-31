@@ -919,9 +919,10 @@ export class World3D {
       m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive, t.charge || 0);
       m.updatePlate(t);
       m.flashTime = Math.max(0, m.flashTime - dt);
-      // Demasking muzzle flash pulsing while the railgun warms up
-      const ch = t.charging ? (t.charge || 0) : 0;
-      const demask = ch > 0 ? clamp(0.16 + 0.5 * ch + Math.sin(this.time * 34) * 0.16 * ch, 0, 0.85) : 0;
+      // Barrel glow pulsing while the balloon reloads (no whole-turret reddening)
+      const reloading = t.gunState === 'reload';
+      const lvl = reloading ? clamp((t.wp || 0) / 100, 0, 1) : 0;
+      const demask = reloading ? clamp(0.2 + 0.45 * lvl + Math.sin(this.time * 30) * 0.15 * lvl, 0, 0.8) : 0;
       m.flash.material.opacity = Math.max(m.flashTime > 0 ? m.flashTime / 0.11 : 0, demask);
       // Animated treads + dust kicked up under each track
       const groundSpeed = t.speedCur || 0;

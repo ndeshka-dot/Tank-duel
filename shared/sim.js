@@ -40,10 +40,10 @@ export const HULLS = {
 
 export const TURRETS = {
   railgun: {
-    // Tanki-style railgun: hold fire to charge, release to loose a piercing beam.
-    id: 'railgun', name: 'Олд Рейлган M3', desc: 'Держите огонь для зарядки, отпустите — луч пробивает танк насквозь',
-    damage: 45, powerDamage: 75, wpCost: 16, powerCost: 40,
-    cooldown: 5.8, powerCooldown: 6.4, chargeTime: 1.1, range: 70, hitscan: true,
+    // Balloon railgun: hold fire to stream piercing beams while the balloon lasts.
+    id: 'railgun', name: 'Олд Рейлган M3', desc: 'Очередь лучом, пока хватает баллона; на нуле — перезарядка',
+    damage: 8, powerDamage: 14, drainPerShot: 5, powerDrain: 10,
+    fireInterval: 0.15, reloadTime: 4, range: 70, hitscan: true,
     speed: 400, powerSpeed: 400,
     splash: 0, powerSplash: 0, color: 0xffd27a,
   },
@@ -90,9 +90,8 @@ function makeTank(index, loadout, name) {
     wp: 100, maxWp: 100,
     radius: hull.radius,
     fireCd: 0,
-    charge: 0,
-    charging: false,
-    chargePower: false,
+    gunState: 'ready', // ready | firing | reload (balloon railgun)
+    fireTimer: 0,
     speedCur: 0,
     turnCur: 0,
     alive: true,
@@ -148,7 +147,7 @@ export function resetRound(state) {
     t.hullAngle = sp.angle; t.turretAngle = sp.angle;
     t.hp = t.maxHp = hull.hp;
     t.wp = t.maxWp = 100;
-    t.fireCd = 0; t.charge = 0; t.charging = false; t.chargePower = false; t.speedCur = 0; t.turnCur = 0;
+    t.fireCd = 0; t.gunState = 'ready'; t.fireTimer = 0; t.speedCur = 0; t.turnCur = 0;
     t.alive = true; t.recoil = 0; t.hitFlash = 0;
   }
 }
@@ -244,13 +243,8 @@ function rayNearestBlock(ox, oz, dx, dz, maxDist) {
   return Math.max(0, best);
 }
 
-function fireRailgunBeam(state, tank, turret) {
-  const power = !!tank.chargePower;
-  const charge = clamp(tank.charge || 0, 0, 1);
-  const cost = power ? turret.powerCost : turret.wpCost;
-  tank.wp = Math.max(0, tank.wp - cost);
-  tank.fireCd = power ? turret.powerCooldown : turret.cooldown;
-  tank.recoil = power ? 0.7 : 0.45;
+function fireRailgunBeam(state, tank, turret, power, damageScale = 1) {
+  tank.recoil = Math.max(tank.recoil, power ? 0.32 : 0.2);
   const dir = dirFromAngle(tank.turretAngle);
   const muzzle = 1.7 + tank.radius * 0.42;
   const ox = tank.x + dir.x * muzzle;
@@ -264,7 +258,7 @@ function fireRailgunBeam(state, tank, turret) {
     const rx = foe.x - ox, rz = foe.z - oz;
     const tca = rx * dir.x + rz * dir.z;
     const base = power ? turret.powerDamage : turret.damage;
-    const fullDamage = Math.round(base * (0.4 + 0.6 * charge));
+    const fullDamage = Math.round(base * damageScale);
     if (tca > 0 && tca < tWall) {
       const px = ox + dir.x * tca, pz = oz + dir.z * tca;
       if (Math.hypot(foe.x - px, foe.z - pz) < foe.radius + 0.35) {
@@ -294,31 +288,59 @@ function fireRailgunBeam(state, tank, turret) {
   }
   emit(state, {
     type: 'railgun', tank: tank.index, x: ox, z: oz,
-    dir: tank.turretAngle, len, power, charge, hitTank,
+    dir: tank.turretAngle, len, power, scale: damageScale, charge: damageScale, hitTank,
   });
   if (hitTank >= 0 && damage > 0) applyDamage(state, foe, damage, tank.index);
 }
 
 function updateRailgun(state, tank, inp, dt) {
   const turret = TURRETS[tank.loadout.turret];
-  if (inp.fire) {
-    if (!tank.charging) {
-      const power = !!inp.power;
-      const cost = power ? turret.powerCost : turret.wpCost;
-      if (tank.fireCd <= 0 && tank.wp >= cost) {
-        tank.charging = true;
-        tank.chargePower = power;
-        tank.charge = 0;
-      }
+  tank.gunState = tank.gunState || 'ready';
+  tank.fireTimer = tank.fireTimer || 0;
+
+  // RELOAD: balloon refills to 100% over reloadTime, firing is forbidden
+  if (tank.gunState === 'reload') {
+    tank.wp = Math.min(100, tank.wp + (100 / (turret.reloadTime || 4)) * dt);
+    if (tank.wp >= 100) {
+      tank.wp = 100;
+      tank.gunState = 'ready';
+      tank.fireTimer = 0;
     }
-    if (tank.charging) {
-      tank.charge = Math.min(1, tank.charge + dt / (turret.chargeTime || 0.8));
+    return;
+  }
+
+  // Releasing the button keeps the balloon at its current level (READY)
+  if (!inp.fire) {
+    if (tank.gunState === 'firing') {
+      tank.gunState = 'ready';
+      tank.fireTimer = 0;
     }
-  } else if (tank.charging) {
-    fireRailgunBeam(state, tank, turret);
-    tank.charging = false;
-    tank.charge = 0;
-    tank.chargePower = false;
+    return;
+  }
+
+  if (tank.wp <= 0) {
+    tank.gunState = 'reload';
+    return;
+  }
+  if (tank.gunState !== 'firing') {
+    tank.gunState = 'firing';
+    tank.fireTimer = 0;
+  }
+  tank.fireTimer -= dt;
+  let guard = 0;
+  while (tank.fireTimer <= 0 && guard++ < 8) {
+    const power = !!inp.power;
+    const drainFull = power ? turret.powerDrain : turret.drainPerShot;
+    const drain = Math.min(drainFull, tank.wp);
+    if (drain <= 0) break;
+    fireRailgunBeam(state, tank, turret, power, drain / drainFull);
+    tank.wp = Math.max(0, tank.wp - drain);
+    tank.fireTimer += turret.fireInterval || 0.15;
+    if (tank.wp <= 0) {
+      tank.gunState = 'reload';
+      tank.fireTimer = 0;
+      break;
+    }
   }
 }
 
@@ -329,7 +351,7 @@ function applyDamage(state, tank, amount, attacker) {
   emit(state, { type: 'hit', tank: tank.index, x: tank.x, z: tank.z, damage: amount, hp: tank.hp });
   if (tank.hp <= 0) {
     tank.alive = false;
-    tank.speedCur = 0; tank.turnCur = 0; tank.charging = false; tank.charge = 0;
+    tank.speedCur = 0; tank.turnCur = 0; tank.gunState = 'ready'; tank.fireTimer = 0;
     tank.deaths++;
     if (attacker !== tank.index && state.tanks[attacker]) state.tanks[attacker].kills++;
     emit(state, { type: 'tankDestroyed', tank: tank.index, by: attacker, x: tank.x, z: tank.z });
@@ -489,7 +511,6 @@ function updateTank(state, tank, input, dt) {
       + clamp(inp.turretDelta || 0, -1, 1) * 2.0 * dt);
   }
 
-  tank.wp = Math.min(tank.maxWp, tank.wp + hull.wpRegen * dt);
   tank.fireCd = Math.max(0, tank.fireCd - dt);
   tank.recoil = Math.max(0, tank.recoil - dt * 2.4);
   tank.hitFlash = Math.max(0, tank.hitFlash - dt);
@@ -578,7 +599,7 @@ export function snapshot(state) {
       hp: Math.round(t.hp), maxHp: t.maxHp,
       wp: Math.round(t.wp), maxWp: t.maxWp,
       alive: t.alive, recoil: +t.recoil.toFixed(3), hitFlash: +t.hitFlash.toFixed(3),
-      charge: +(t.charge || 0).toFixed(3), charging: !!t.charging, speedCur: +(t.speedCur || 0).toFixed(3),
+      gunState: t.gunState || 'ready', speedCur: +(t.speedCur || 0).toFixed(3),
       kills: t.kills,
     })),
     shells: state.shells.map(s => ({
@@ -667,17 +688,19 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
   inp.aim = wrapAngle(memory.desiredAngle + (Math.random() - 0.5) * cfg.aimJitter);
 
   const aimError = Math.abs(wrapAngle(inp.aim - angleTo(dx, dz)));
-  const wantPower = me.wp > turret.powerCost + 22 && directDist < 20 && (foe.hp < 45 || Math.random() < 0.25);
-  const cost = wantPower ? turret.powerCost : turret.wpCost;
-  if (me.charging) {
-    // Hold to finish the charge; at full charge release to fire the beam
-    if ((me.charge || 0) >= 1) {
+  const wantPower = me.wp > turret.powerDrain * 5 && directDist < 20 && (foe.hp < 35 || Math.random() < 0.1);
+  if (me.gunState === 'firing') {
+    // Keep streaming beams until the balloon runs low or the shot is lost
+    const reserve = memory.powerLock ? 25 : 15;
+    if (!los || me.wp < reserve || aimError > 0.4) {
       inp.fire = false;
     } else {
       inp.fire = true;
-      inp.power = !!me.chargePower;
+      inp.power = !!memory.powerLock;
     }
-  } else if (los && aimError < 0.12 + cfg.inaccuracy && me.wp >= cost && me.fireCd <= 0 && Math.random() < cfg.aggression) {
+  } else if (los && aimError < 0.12 + cfg.inaccuracy && me.wp >= turret.drainPerShot
+    && me.gunState !== 'reload' && Math.random() < cfg.aggression) {
+    memory.powerLock = wantPower;
     inp.fire = true;
     inp.power = wantPower;
   }
