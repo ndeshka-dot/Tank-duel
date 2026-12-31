@@ -113,6 +113,9 @@ function consumeEvents(events, ownIndex) {
       case 'fire':
         playThrottled('fire', () => audio.fire(ev.power), 60);
         break;
+      case 'railgunWarmup':
+        audio.warmupRailgun(ev.power, ev.tank === ownIndex || mode === 'local2p');
+        break;
       case 'railgun':
         playThrottled('railgun', () => audio.railgun(ev.power, ev.charge), 30);
         break;
@@ -184,7 +187,7 @@ function updateHUD(view, ownIndex) {
 
   const own = t[ownIndex];
   const turret = own ? TURRETS[own.loadout.turret] : TURRETS.railgun;
-  const wpOk = own && own.wp >= (turret.drainPerShot || 50) && own.gunState !== 'reload';
+  const wpOk = own && own.gunState === 'ready';
   const banner = $('center-banner');
   const bTitle = $('banner-title'), bKicker = $('banner-kicker'), bSub = $('banner-sub');
   bTitle.classList.remove('lose');
@@ -226,18 +229,17 @@ function updateHUD(view, ownIndex) {
   }
 
   const reloadingOwn = !!(own && own.gunState === 'reload');
-  const lowBalloon = !!(own && own.alive && own.wp < (turret.drainPerShot || 50) && own.gunState !== 'reload');
   $('wp-warning').textContent = reloadingOwn
-    ? `БАЛЛОН ЗАРЯЖАЕТСЯ… ${Math.round(own.wp || 0)}%`
-    : lowBalloon ? 'БАЛЛОН НА ЗАРЯДЕ…' : '';
-  $('wp-warning').classList.toggle('hidden', !(reloadingOwn || lowBalloon || (wpWarnTimer > 0 && !wpOk)));
+    ? `ПЕРЕЗАРЯДКА… ${Math.round(own.wp || 0)}%`
+    : '';
+  $('wp-warning').classList.toggle('hidden', !(reloadingOwn || (wpWarnTimer > 0 && !wpOk)));
   $('wp-hint-0').textContent = mode === 'local2p'
     ? 'WASD · мышь · ЛКМ / ПКМ' : 'Стрелки/WASD · Z→/X← башня · C исходная';
   $('wp-hint-1').textContent = mode === 'local2p'
-    ? 'Стрелки · Z→/X← башня · C исходная · Enter' : `HP ${t[1].hp} · БАЛЛОН ${t[1].wp}`;
+    ? 'Стрелки · Z→/X← башня · C исходная · Enter' : `HP ${t[1].hp} · ЗАРЯД ${t[1].wp}`;
   $('controls-hint').innerHTML = mode === 'local2p'
     ? '<span><b>ИГРОК 1:</b> WASD + мышь + ЛКМ/ПКМ</span><span><b>ИГРОК 2:</b> стрелки — ход · Z→/X← — башня · C — исходная · Enter — выстрел</span><span><b>ESC</b> меню</span>'
-    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел на нажатие · баллон −50% · пуст — перезарядка</span><span><b>ПКМ/SHIFT</b> мощный луч (больше расход)</span><span><b>WASD + мышь</b> тоже работают</span>';
+    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел после разогрева 0,6 с · перезарядка 5 с</span><span><b>ПКМ/SHIFT</b> мощный выстрел 75% HP (дольше разогрев и перезарядка)</span><span><b>WASD + мышь</b> тоже работают</span>';
 }
 
 // ---------------------------------------------------------------------------
@@ -397,7 +399,7 @@ function renderGarage() {
   for (const t of Object.values(TURRETS)) {
     const b = document.createElement('button');
     b.className = 'garage-card' + (loadout.turret === t.id ? ' sel' : '');
-    b.innerHTML = `<b>${t.name}</b><small>${t.desc} · выстрел ${Math.round(t.damageFrac * 100)}% HP · мощный ${Math.round(t.powerDamageFrac * 100)}% HP · баллон ${Math.round(100 / t.drainPerShot)} выстр.</small>`;
+    b.innerHTML = `<b>${t.name}</b><small>${t.desc} · выстрел ${Math.round(t.damageFrac * 100)}% HP · мощный ${Math.round(t.powerDamageFrac * 100)}% HP · разогрев ${t.warmupTime} с · перезарядка ${t.reloadTime} с</small>`;
     b.onclick = () => { loadout.turret = t.id; saveLoadout(); renderGarage(); audio.click(); };
     turretList.appendChild(b);
   }
@@ -405,11 +407,11 @@ function renderGarage() {
   $('stat-hp').style.width = `${clamp(h.hp / 140 * 100, 0, 100)}%`;
   $('stat-speed').style.width = `${clamp(h.speed / 10 * 100, 0, 100)}%`;
   $('stat-dmg').style.width = `${clamp(t.damageFrac * 100, 0, 100)}%`;
-  $('stat-wp').style.width = `${clamp(Math.round(100 / t.drainPerShot) / 2 * 100, 0, 100)}%`;
+  $('stat-wp').style.width = `${clamp((t.reloadTime || 5) / 7 * 100, 0, 100)}%`;
   $('stat-hp-num').textContent = h.hp;
   $('stat-speed-num').textContent = h.speed;
   $('stat-dmg-num').textContent = t.damage;
-  $('stat-wp-num').textContent = Math.round(100 / t.drainPerShot);
+  $('stat-wp-num').textContent = `${t.reloadTime} с`;
 }
 
 // ---------------------------------------------------------------------------
@@ -744,7 +746,7 @@ function frame(now) {
     ownIndex = 0;
     if (currentInput.fire && state.phase === 'playing' && state.tanks[0].alive) {
       const tk = state.tanks[0];
-      if (tk.wp < (TURRETS.railgun.drainPerShot || 50) || tk.gunState === 'reload') wpWarnTimer = 0.55;
+      if (tk.gunState !== 'ready') wpWarnTimer = 0.55;
     }
   } else if (mode === 'online' && net.snap) {
     currentInput = readInput(0, net.snap.tanks[net.side]);
@@ -756,7 +758,7 @@ function frame(now) {
       net.sendTimer = 1 / 60;
       if (currentInput.fire && net.snap.phase === 'playing') {
         const tk = net.snap.tanks[net.side];
-        if (tk.wp < (TURRETS.railgun.drainPerShot || 50) || tk.gunState === 'reload') wpWarnTimer = 0.55;
+        if (tk.gunState !== 'ready') wpWarnTimer = 0.55;
       }
     }
     view = buildOnlineView();
@@ -769,7 +771,7 @@ function frame(now) {
     const own = view.tanks[ownIndex];
     const turret = own ? TURRETS[own.loadout.turret] : TURRETS.railgun;
     if (screen === 'game') {
-      world.updateAim(aimPoint, own && own.alive ? own : null, own ? (own.wp >= (turret.drainPerShot || 50) && own.gunState !== 'reload') : false);
+      world.updateAim(aimPoint, own && own.alive ? own : null, own ? (own.gunState || 'ready') : 'reload');
     } else {
       world.reticle.visible = false;
       world.guide.visible = false;

@@ -5,6 +5,8 @@ export class AudioEngine {
     this.ctx = null;
     this.muted = false;
     this.noiseBuffer = null;
+    this.shotSample = null;
+    this.sampleTried = false;
   }
 
   ensure() {
@@ -18,6 +20,7 @@ export class AudioEngine {
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuffer = buf;
+      this.loadShotSample();
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
     return this.ctx;
@@ -69,11 +72,51 @@ export class AudioEngine {
     if (power) this.tone(420, 90, 0.14, 0.09, 'sawtooth');
   }
 
+  // Optional authentic Tanki shot recording: drop it at
+  // public/sounds/railgun-shot.mp3 and it is used automatically.
+  loadShotSample() {
+    if (this.sampleTried || !this.ctx) return;
+    this.sampleTried = true;
+    fetch('sounds/railgun-shot.mp3')
+      .then(r => { if (!r.ok) throw new Error('no sample'); return r.arrayBuffer(); })
+      .then(ab => this.ctx.decodeAudioData(ab))
+      .then(buf => { this.shotSample = buf; })
+      .catch(() => { this.shotSample = null; });
+  }
+
+  playShotSample(power = false) {
+    const ctx = this.ensure();
+    if (!ctx || !this.shotSample) return false;
+    const src = ctx.createBufferSource();
+    src.buffer = this.shotSample;
+    const g = ctx.createGain();
+    g.gain.value = power ? 1.0 : 0.85;
+    src.connect(g).connect(ctx.destination);
+    src.start();
+    return true;
+  }
+
+  // Rising charge whine while the barrel warms up (demasks the shooter).
+  warmupRailgun(power = false, own = true) {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const dur = power ? 0.8 : 0.6;
+    const vol = own ? 0.13 : 0.045;
+    this.tone(power ? 170 : 210, power ? 1500 : 1180, dur, vol, 'sawtooth');
+    this.tone(85, 330, dur, vol * 0.65, 'square');
+    this.noise(dur * 0.9, vol * 0.5, 5200, 'highpass');
+  }
+
   railgun(power = false, charge = 1) {
-    const s = 0.4 + 0.6 * Math.min(1, Math.max(0, charge ?? 1));
-    this.noise(0.30 * s, power ? 0.32 : 0.22, power ? 2600 : 1900, 'highpass');
-    this.tone(power ? 1650 : 1250, 55, 0.30 * s, power ? 0.22 : 0.16, 'sawtooth');
-    this.tone(95, 38, 0.32 * s, 0.18, 'square');
+    if (this.playShotSample(power)) {
+      this.tone(90, 34, 0.25, power ? 0.10 : 0.07, 'sine');
+      return;
+    }
+    // Synthesized shot: sharp crack + descending zap + low thump.
+    this.noise(0.34, power ? 0.34 : 0.26, power ? 2800 : 2100, 'highpass');
+    this.noise(0.18, 0.20, 4200, 'bandpass');
+    this.tone(power ? 1700 : 1350, 48, 0.34, power ? 0.24 : 0.18, 'sawtooth');
+    this.tone(110, 34, 0.36, power ? 0.26 : 0.20, 'square');
   }
 
   chargeTone(level = 0) {
