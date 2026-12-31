@@ -44,7 +44,7 @@
       <div class="panel-head"><span class="dot"></span><span id="panel-name-0">ИГРОК 1</span><span id="loadout-0">Васп M3 / Рейлган M3</span></div>
       <div class="bar-row"><span class="bar-tag">HP</span><div class="bar-track"><div id="hp-bar-0" class="bar-fill hp-fill"></div><div class="bar-grid"></div></div><span id="hp-val-0" class="bar-val">104</span></div>
       <div class="bar-row"><span class="bar-tag wp">БАЛЛОН</span><div class="bar-track"><div id="wp-bar-0" class="bar-fill wp-fill"></div><div class="bar-grid"></div></div><span id="wp-val-0" class="bar-val">100</span></div>
-      <div class="panel-foot"><span id="wp-hint-0">Держите огонь — очередь лучом</span></div>
+      <div class="panel-foot"><span id="wp-hint-0">Нажатие — один выстрел (−50% баллона)</span></div>
     </div>
 
     <div id="panel-right" class="tank-panel red">
@@ -58,7 +58,7 @@
     <div id="toast-area"></div>
     <div id="controls-hint">
       <span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span>
-      <span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ держать</b> очередь лучом · баллон пуст — перезарядка</span>
+      <span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел на нажатие · баллон пуст — перезарядка</span>
       <span><b>ПКМ/SHIFT</b> мощный луч (больше расход)</span><span><b>WASD + мышь</b> тоже работают</span>
     </div>
     <div id="wp-warning" class="hidden">БАЛЛОН ПУСТ!</div>
@@ -128,12 +128,12 @@
           </div>
           <div class="info-block">
             <div class="info-head"><span class="pill wp">БАЛЛОН</span> ЗАПАС ВЫСТРЕЛОВ</div>
-            <p>Рейлган стреляет <b>очередью лучом</b>, пока хватает баллона: каждый выстрел убавляет его на 5%. Отпустили кнопку — баллон остался на текущем уровне. На нуле — <b>перезарядка до полного за 4 секунды</b>, стрелять нельзя. <b>Мощный выстрел</b> (ПКМ) бьёт сильнее, но тратит вдвое больше. Синие кристаллы <b>+45</b> к баллону.</p>
+            <p>Рейлган стреляет <b>один раз на нажатие</b>: выстрел убавляет баллон на 50% и сносит <b>половину HP</b> врага. Второй выстрел опустошает баллон — дальше <b>перезарядка до полного за 4 секунды</b>. <b>Мощный выстрел</b> (ПКМ при полном баллоне) тратит весь баллон и наносит 75% HP. Синие кристаллы <b>+45</b> к баллону.</p>
           </div>
           <div class="info-block controls-list">
             <div class="info-head">УПРАВЛЕНИЕ</div>
-            <p><b>1 игрок:</b> стрелки (или WASD) — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение. Space/ЛКМ держать — очередь лучом, пока не опустеет баллон; ПКМ/Shift — мощный луч. Башню также можно вести мышью, при повороте корпуса она едет вместе с ним.</p>
-            <p><b>2 игрок (локально):</b> стрелки — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение, Enter держать — очередь лучом, правый Shift — мощный луч.</p>
+            <p><b>1 игрок:</b> стрелки (или WASD) — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение. Space/ЛКМ — один выстрел на нажатие (половина HP врага, −50% баллона); ПКМ/Shift при полном баллоне — мощный на 75% HP. Башню также можно вести мышью, при повороте корпуса она едет вместе с ним.</p>
+            <p><b>2 игрок (локально):</b> стрелки — ход, <b>Z</b> — башня вправо, <b>X</b> — башня влево, <b>C</b> — башня в исходное положение, Enter — выстрел на нажатие, правый Shift — мощный выстрел.</p>
           </div>
           <div class="info-foot">Луч рельсы пробивает танк, но стены блокируют · Победа — 3 фрага</div>
         </div>
@@ -160,7 +160,7 @@
         <div class="stat-line"><span>HP ПРОЧНОСТЬ</span><div class="stat-bar"><i id="stat-hp"></i></div><b id="stat-hp-num">104</b></div>
         <div class="stat-line"><span>СКОРОСТЬ</span><div class="stat-bar"><i id="stat-speed"></i></div><b id="stat-speed-num">7.8</b></div>
         <div class="stat-line"><span>УРОН</span><div class="stat-bar"><i id="stat-dmg"></i></div><b id="stat-dmg-num">20</b></div>
-        <div class="stat-line"><span>ВЫСТРЕЛОВ В БАЛЛОНЕ</span><div class="stat-bar"><i id="stat-wp"></i></div><b id="stat-wp-num">20</b></div>
+        <div class="stat-line"><span>ВЫСТРЕЛОВ С БАЛЛОНА</span><div class="stat-bar"><i id="stat-wp"></i></div><b id="stat-wp-num">2</b></div>
       </div>
       <div class="btn-row">
         <button id="garage-apply" class="btn primary">ГОТОВО</button>

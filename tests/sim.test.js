@@ -21,35 +21,31 @@ function run(state, ticks, inputsFn) {
   assert.equal(s.tanks[0].wp, 100);
 }
 
-// 2. Balloon railgun: holding streams beams and drains the balloon; release keeps the level; empty -> reload
+// 2. Balloon railgun: exactly ONE shot per press; holding must not stream; empty -> reload
 {
   const s = createMatch({ seed: 7 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
   const hold = { ...emptyInput(), fire: true, aim: Math.PI / 2 };
+  const countBeams = inp => {
+    stepMatch(s, [inp, emptyInput()], DT);
+    return s.events.filter(e => e.type === 'railgun').length;
+  };
   let beams = 0;
-  for (let i = 0; i < 30; i++) {
-    stepMatch(s, [hold, emptyInput()], DT);
-    beams += s.events.filter(e => e.type === 'railgun').length;
-  }
-  assert.ok(beams >= 3, `expected a stream of beams, got ${beams}`);
-  assert.equal(s.tanks[0].gunState, 'firing');
-  assert.equal(s.tanks[0].wp, 100 - TURRETS.railgun.drainPerShot * beams);
-  stepMatch(s, [emptyInput(), emptyInput()], DT); // release the button
+  for (let i = 0; i < 30; i++) beams += countBeams(hold);
+  assert.equal(beams, 1, 'holding fire must produce exactly one shot');
+  assert.equal(s.tanks[0].wp, 100 - TURRETS.railgun.drainPerShot);
   assert.equal(s.tanks[0].gunState, 'ready');
-  const wpKept = s.tanks[0].wp;
-  run(s, 60, () => [emptyInput(), emptyInput()]);
-  assert.equal(s.tanks[0].wp, wpKept, 'balloon must not passively regenerate');
-  // Drain to empty -> RELOAD, firing forbidden while reloading
-  let guard = 0;
-  while (s.tanks[0].gunState !== 'reload' && guard++ < 600) {
-    stepMatch(s, [hold, emptyInput()], DT);
-  }
-  assert.equal(s.tanks[0].gunState, 'reload');
-  assert.ok(s.tanks[0].wp <= 0.001);
+  for (let i = 0; i < 30; i++) beams += countBeams(hold); // still held: no new shots
+  assert.equal(beams, 1, 'held fire must not stream extra beams');
+  countBeams(emptyInput()); // release
+  beams += countBeams(hold); // second distinct press
+  assert.equal(beams, 2);
+  assert.equal(s.tanks[0].wp, 0);
+  assert.equal(s.tanks[0].gunState, 'reload', 'empty balloon must switch to reload');
+  // During reload: no shots even on fresh presses; balloon refills over 4 s
   let beamsInReload = 0;
   for (let i = 0; i < 120; i++) {
-    stepMatch(s, [hold, emptyInput()], DT);
-    beamsInReload += s.events.filter(e => e.type === 'railgun').length;
+    beamsInReload += countBeams(i % 10 === 0 ? hold : emptyInput());
     assert.equal(s.tanks[0].gunState, 'reload');
   }
   assert.equal(beamsInReload, 0, 'no shots during reload');
@@ -59,35 +55,48 @@ function run(state, ticks, inputsFn) {
   assert.equal(s.tanks[0].gunState, 'ready');
 }
 
-// 3. Power beams drain the balloon twice as fast
+// 3. A powered shot needs a full balloon, spends it all and hits harder
 {
   const s = createMatch({ seed: 9 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
   const pw = { ...emptyInput(), fire: true, power: true, aim: Math.PI / 2 };
-  let beams = 0;
-  let powerBeams = 0;
+  let beams = 0, powerBeams = 0;
   for (let i = 0; i < 30; i++) {
     stepMatch(s, [pw, emptyInput()], DT);
     for (const e of s.events) if (e.type === 'railgun') { beams++; if (e.power) powerBeams++; }
   }
-  assert.ok(beams >= 2 && powerBeams === beams, 'expected power beams');
-  assert.equal(s.tanks[0].wp, 100 - TURRETS.railgun.powerDrain * beams);
+  assert.equal(beams, 1, 'one powered shot per press');
+  assert.equal(powerBeams, 1);
+  assert.equal(s.tanks[0].gunState, 'reload');
+  assert.ok(s.tanks[0].wp < 25, 'balloon spent, refill just started');
 }
 
-// 4. Sustained beam fire lowers HP; enough hits win rounds & the match
+// 4. One press = one shot worth half the target's HP; enough shots win rounds & the match
 {
   const s = createMatch({ seed: 11 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
-  let shots = 0;
-  for (let i = 0; i < 60 * 90 && s.matchWinner < 0; i++) {
+  // Verify the half-HP rule on the first clean hit
+  s.tanks[0].z = 13; s.tanks[1].z = 13;
+  const maxHp1 = s.tanks[1].maxHp;
+  stepMatch(s, [{ ...emptyInput(), aim: Math.PI / 2, fire: true }, emptyInput()], DT);
+  assert.ok(s.tanks[1].hp <= maxHp1 * 0.5 + 1 && s.tanks[1].hp > 0,
+    `one shot should leave about half HP, got ${s.tanks[1].hp}/${maxHp1}`);
+  let shots = 1;
+  let cooldown = 150;
+  for (let i = 0; i < 60 * 120 && s.matchWinner < 0; i++) {
     const t0 = s.tanks[0], t1 = s.tanks[1];
     if (s.phase === 'playing') { t0.z = 13; t1.z = 13; }
     const aim = Math.atan2(t1.x - t0.x, t1.z - t0.z);
-    const inp = { ...emptyInput(), aim, fire: s.phase === 'playing' };
-    stepMatch(s, [inp, emptyInput()], DT);
+    let fire = false;
+    if (s.phase === 'playing' && cooldown <= 0 && t0.gunState === 'ready' && t0.wp >= TURRETS.railgun.drainPerShot) {
+      fire = true;
+      cooldown = 150;
+    }
+    if (cooldown > 0) cooldown--;
+    stepMatch(s, [{ ...emptyInput(), aim, fire }, emptyInput()], DT);
     shots += s.events.filter(e => e.type === 'railgun').length;
   }
-  assert.ok(shots > 0, 'should fire beams');
+  assert.ok(shots > 1, 'should keep firing single shots');
   assert.equal(s.matchWinner, 0, 'player 0 should win the match');
   run(s, 240, () => [emptyInput(), emptyInput()]);
   assert.equal(s.phase, 'matchEnd');
@@ -134,19 +143,22 @@ function run(state, ticks, inputsFn) {
   assert.ok(Math.abs(wrapDiff(relAfter - relBefore)) < 1e-9, 'turret should rotate with the hull');
 }
 
-// 8. Railgun beams are blocked by concrete but damage a tank in a clear lane
+// 8. Railgun beam is blocked by concrete but damages a tank in a clear lane
 {
   const s = createMatch({ seed: 13 });
   run(s, 180, () => [emptyInput(), emptyInput()]);
   const hold = { ...emptyInput(), fire: true, aim: Math.PI / 2 };
-  run(s, 30, () => [hold, emptyInput()]); // beams into the obstacle at (-9,0)
-  assert.equal(s.tanks[1].hp, s.tanks[1].maxHp, 'beams should be blocked by the obstacle');
-  s.tanks[0].z = 13; s.tanks[1].z = 13; // clear northern lane
-  let guard = 0;
-  while (s.tanks[1].hp >= s.tanks[1].maxHp && guard++ < 240) {
+  let beams = 0;
+  for (let i = 0; i < 30; i++) {
     stepMatch(s, [hold, emptyInput()], DT);
+    beams += s.events.filter(e => e.type === 'railgun').length;
   }
-  assert.ok(s.tanks[1].hp < s.tanks[1].maxHp, 'beams should damage the enemy in a clear lane');
+  assert.equal(beams, 1);
+  assert.equal(s.tanks[1].hp, s.tanks[1].maxHp, 'beam should be blocked by the obstacle');
+  s.tanks[0].z = 13; s.tanks[1].z = 13; // clear northern lane
+  stepMatch(s, [emptyInput(), emptyInput()], DT); // release, then a fresh press
+  stepMatch(s, [hold, emptyInput()], DT);
+  assert.ok(s.tanks[1].hp <= s.tanks[1].maxHp * 0.5 + 1, 'beam should damage the enemy in a clear lane');
 }
 
 function wrapDiff(a) {
