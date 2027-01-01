@@ -556,6 +556,10 @@ export class World3D {
       t.colorSpace = THREE.SRGBColorSpace;
       return t;
     });
+    // The shot beam itself (same TO-Assets old/m3 folder): a vertical
+    // 23x500 strip, mapped onto crossed quads along the shot direction.
+    this.beamTex = new THREE.TextureLoader().load('textures/railgun.png');
+    this.beamTex.colorSpace = THREE.SRGBColorSpace;
     this.shake = 0;
     this.menuCamera = true;
     this.time = 0;
@@ -704,13 +708,34 @@ export class World3D {
     }
     this.rIndex = 0;
     this.beams = [];
-    const beamGeo = new THREE.CylinderGeometry(0.055, 0.055, 1, 6, 1, true);
+    // Unit quads with the beam strip mapped lengthwise (swap U/V: the strip
+    // runs along image V, the quad length runs along U). Origin at the left
+    // edge so scaling X grows the beam out of the muzzle.
+    const mkBeamGeo = (horizontal) => {
+      const g = new THREE.PlaneGeometry(1, 1);
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i), v = uv.getY(i);
+        uv.setXY(i, v, u);
+      }
+      g.translate(0.5, 0, 0);
+      if (horizontal) g.rotateX(-Math.PI / 2);
+      return g;
+    };
+    const beamGeoV = mkBeamGeo(false); // vertical quad (seen from the side)
+    const beamGeoH = mkBeamGeo(true);  // horizontal quad (seen from above/behind)
     for (let i = 0; i < 10; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-      const mesh = new THREE.Mesh(beamGeo, mat);
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.beamTex, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      });
+      mat.color.setRGB(1.9, 1.9, 1.9); // sprite is dim/feathered: boost additively
+      const mesh = new THREE.Group();
+      mesh.add(new THREE.Mesh(beamGeoV, mat));
+      mesh.add(new THREE.Mesh(beamGeoH, mat));
       mesh.visible = false;
       this.scene.add(mesh);
-      this.beams.push({ mesh, life: 0, maxLife: 0.22 });
+      this.beams.push({ mesh, mats: [mat], life: 0, maxLife: 0.22, len: 1 });
     }
     this.bIndex = 0;
   }
@@ -718,14 +743,14 @@ export class World3D {
   spawnBeam(x, z, angle, len, power) {
     const b = this.beams[this.bIndex];
     this.bIndex = (this.bIndex + 1) % this.beams.length;
-    const d = dirFromAngle(angle);
     b.mesh.visible = true;
-    b.mesh.position.set(x + d.x * len / 2, 0.95, z + d.z * len / 2);
-    const w = power ? 1.9 : 1.15;
-    b.mesh.scale.set(w, Math.max(0.01, len), w);
-    b.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(d.x, 0, d.z));
-    b.mesh.material.color.setHex(power ? 0xffb347 : 0x9fe8ff);
-    b.mesh.material.opacity = 0.95;
+    b.mesh.position.set(x, 1.02, z);
+    // Group +X must point along the shot dir (sin a, 0, cos a).
+    b.mesh.rotation.set(0, angle - Math.PI / 2, 0);
+    const thick = power ? 0.62 : 0.46;
+    b.mesh.scale.set(0.01, thick, thick);
+    b.len = Math.max(0.01, len);
+    for (const m of b.mats) m.opacity = 0.95;
     b.life = b.maxLife = 0.22;
   }
 
@@ -816,10 +841,11 @@ export class World3D {
           break;
         }
         case 'railgun': {
-          // Only the new charge-sheet muzzle sprites (triggerFlash). The old
-          // cylinder beam, impact bursts and ring are removed for good.
+          // Charge-sheet muzzle sprites (triggerFlash) + the railgun.png beam
+          // quad growing out of the muzzle. No impact ring/bursts (removed).
           const model = this.tanks[ev.tank];
           if (model) model.triggerFlash();
+          this.spawnBeam(ev.x, ev.z, ev.dir, ev.len, ev.power);
           if (ev.tank === ownIndex) this.shake = Math.max(this.shake, ev.power ? 0.5 : 0.32);
           break;
         }
@@ -1099,7 +1125,10 @@ export class World3D {
       if (b.life <= 0) continue;
       b.life -= dt;
       if (b.life <= 0) { b.mesh.visible = false; continue; }
-      b.mesh.material.opacity = 0.95 * (b.life / b.maxLife);
+      const f = b.life / b.maxLife;
+      const grow = Math.min(1, (1 - f) * 4); // full length in the first 25%
+      b.mesh.scale.x = Math.max(0.01, b.len * grow);
+      for (const m of b.mats) m.opacity = 0.95 * f;
     }
   }
 
