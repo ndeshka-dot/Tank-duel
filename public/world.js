@@ -272,7 +272,7 @@ class TankModel {
       o.receiveShadow = true;
       if (o.name === 'hull') {
         o.material = (Array.isArray(o.material) ? o.material[0] : o.material).clone();
-        o.material.color.setHex(TEAM_TINTS[this.index]);
+        o.material.color.setHex(0xffffff); // details.png keeps its original PNG colors — no team tint
         this.bodyMat = o.material;
       }
     });
@@ -302,7 +302,7 @@ class TankModel {
       o.receiveShadow = true;
       if (o.name === 'turret10') {
         o.material = (Array.isArray(o.material) ? o.material[0] : o.material).clone();
-        o.material.color.setHex(TEAM_TINTS[this.index]);
+        o.material.color.setHex(0xffffff); // details.png keeps its original PNG colors — no team tint
         this.turretMat = o.material;
       }
     });
