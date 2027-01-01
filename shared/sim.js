@@ -86,7 +86,7 @@ export function angleTo(dx, dz) { return Math.atan2(dx, dz); }
 export function dist2(ax, az, bx, bz) { const dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
 
 export function emptyInput() {
-  return { move: 0, turn: 0, aim: null, fire: false, power: false, turretDelta: 0 };
+  return { move: 0, turn: 0, aim: null, fire: false, power: false, turretDelta: 0, jump: false };
 }
 
 function makeTank(index, loadout, name) {
@@ -110,6 +110,7 @@ function makeTank(index, loadout, name) {
     reloadDur: 5,
     speedCur: 0,
     turnCur: 0,
+    y: 0, vy: 0, prevJump: false, // vertical hop (J)
     trackL: 0, trackR: 0, // individual track speeds (differential drive)
     nitro: 0, // seconds of nitro (pickup) left: +30% speed, +0.5 accel
     alive: true,
@@ -169,6 +170,7 @@ export function resetRound(state) {
     t.fireCd = 0; t.gunState = 'ready'; t.prevFire = false;
     t.warmupLeft = 0; t.warmupDur = 0; t.warmupPower = false; t.warmup01 = 0; t.reloadDur = turretReloadOf(t);
     t.speedCur = 0; t.turnCur = 0; t.trackL = 0; t.trackR = 0; t.nitro = 0;
+    t.y = 0; t.vy = 0; t.prevJump = false;
     t.alive = true; t.recoil = 0; t.hitFlash = 0;
   }
 }
@@ -429,11 +431,12 @@ function fireRailgunBeam(state, tank, turret, power) {
     ? (turret.range || 70) // cheat: прострел стен — beam ignores obstacles
     : rayNearestBlock(ox, oz, dir.x, dir.z, turret.range || 70);
   const foe = state.tanks[1 - tank.index];
+  const foeLow = foe && foe.alive && (foe.y || 0) < 0.9; // jumping tanks fly over the beam
   let hitTank = -1;
   let len = tWall; // piercing: the beam travels on to the wall/obstacle
   let hitDist = -1;
   let damage = 0;
-  if (foe && foe.alive) {
+  if (foeLow) {
     const rx = foe.x - ox, rz = foe.z - oz;
     const tca = rx * dir.x + rz * dir.z;
     const frac = turret.damageFrac ?? 0.5;
@@ -689,6 +692,21 @@ function updateTank(state, tank, input, dt) {
     }
   }
 
+  // Jump (J): a vertical hop — impulse up, gravity pulls back down, landing
+  // kicks up dust (event). Airborne tanks fly OVER the railgun beam but
+  // still collide with walls on the ground plane as usual.
+  const jumpPressed = !!inp.jump && !tank.prevJump;
+  tank.prevJump = !!inp.jump;
+  if (jumpPressed && (tank.y || 0) <= 0.001) tank.vy = 7.5;
+  if ((tank.y || 0) > 0 || (tank.vy || 0) > 0) {
+    tank.vy = (tank.vy || 0) - 22 * dt;
+    tank.y = (tank.y || 0) + tank.vy * dt;
+    if (tank.y <= 0) {
+      tank.y = 0; tank.vy = 0;
+      emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
+    }
+  }
+
   // Tracked differential drive: the tank rides on TWO tracks, each with its
   // own speed. Center speed = average of the tracks, yaw rate = difference
   // between them. Decomposed into center (s) + differential (q = yaw*TRACK_D)
@@ -819,7 +837,7 @@ export function snapshot(state) {
     matchWinner: state.matchWinner,
     tanks: state.tanks.map(t => ({
       index: t.index, name: t.name, loadout: t.loadout,
-      x: +t.x.toFixed(3), z: +t.z.toFixed(3),
+      x: +t.x.toFixed(3), z: +t.z.toFixed(3), y: +(t.y || 0).toFixed(3), vy: +(t.vy || 0).toFixed(3),
       hullAngle: +t.hullAngle.toFixed(4), turretAngle: +t.turretAngle.toFixed(4),
       hp: Math.round(t.hp), maxHp: t.maxHp,
       wp: Math.round(t.wp), maxWp: t.maxWp,

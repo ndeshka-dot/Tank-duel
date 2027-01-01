@@ -535,8 +535,8 @@ class TankModel {
     this.plateTex.needsUpdate = true;
   }
 
-  setTransform(x, z, hullAngle, turretAngle, recoil = 0, hitFlash = 0, alive = true, charge = 0) {
-    this.root.position.set(x, 0, z);
+  setTransform(x, z, hullAngle, turretAngle, recoil = 0, hitFlash = 0, alive = true, charge = 0, y = 0) {
+    this.root.position.set(x, y, z);
     this.root.rotation.y = hullAngle;
     this.turretPivot.rotation.y = wrapAngle(turretAngle - hullAngle);
     this.recoilGroup.position.z = -recoil * 0.7;
@@ -925,6 +925,15 @@ export class World3D {
           if (ev.tank === ownIndex) this.shake = Math.max(this.shake, ev.power ? 0.5 : 0.32);
           break;
         }
+        case 'land': {
+          for (let i = 0; i < 10; i++) {
+            const a = Math.random() * Math.PI * 2, rr = 0.7 + Math.random() * 0.8;
+            this.spawnDust(ev.x + Math.cos(a) * rr, 0.16, ev.z + Math.sin(a) * rr,
+              Math.cos(a) * 1.4, 0.5 + Math.random() * 0.5, Math.sin(a) * 1.4,
+              0.4 + Math.random() * 0.3, 0.7 + Math.random() * 0.5);
+          }
+          break;
+        }
         case 'bounce':
           this.burst(ev.x, ev.z, 7, [0xffe398, 0xffffff, 0xd9902b], 4.5, 0.09, 0.25, 0.6);
           break;
@@ -1053,7 +1062,7 @@ export class World3D {
       const t = tanks[i], m = this.tanks[i];
       if (!t || !m) continue;
       m.isOwn = bothBars || i === ownIndex;
-      m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive, t.charge || 0);
+      m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive, t.charge || 0, t.y || 0);
       m.updatePlate(t);
       m.flashTime = Math.max(0, m.flashTime - dt);
       // Warmup flash at the barrel tip: grows and flickers while the railgun
@@ -1082,7 +1091,7 @@ export class World3D {
       // Animated treads + dust kicked up under each track
       const groundSpeed = t.speedCur || 0;
       m.animateTracks(t.alive ? groundSpeed : 0, dt);
-      if (t.alive && Math.abs(groundSpeed) > 1.2
+      if (t.alive && !(t.y > 0.05) && Math.abs(groundSpeed) > 1.2
           && Math.random() < dt * 30 * Math.min(1, Math.abs(groundSpeed) / 9)) {
         const d = dirFromAngle(t.hullAngle);
         const perp = { x: d.z, z: -d.x };
