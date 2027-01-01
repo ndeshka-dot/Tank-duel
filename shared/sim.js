@@ -233,7 +233,7 @@ export function resolveTankCollisions(state, tank) {
     }
   };
   // side: -1 = left track only, 0 = both tracks, 1 = right track only.
-  const applyContact = (nx, nz, side) => {
+  const applyContact = (nx, nz, side, wnx = null, wnz = null) => {
     ensureTracks();
     const dFwd = f.x * nx + f.z * nz;
     let stalled = false;
@@ -258,7 +258,9 @@ export function resolveTankCollisions(state, tank) {
     // wall the nose leans on), the hull instead settles along the wall —
     // yaw follows the command at quarter rate against the rubbing
     // resistance, and the push-out keeps the flank sliding along the wall.
+    let preserveTangential = false;
     if (stalled && tank.cmdYaw && Math.sign(yawNow) !== Math.sign(tank.cmdYaw)) {
+      preserveTangential = true;
       yawNow = tank.cmdYaw * 0.25;
       const sMid = (tank.trackL + tank.trackR) / 2;
       tank.trackL = sMid + yawNow * TRACK_D;
@@ -266,6 +268,19 @@ export function resolveTankCollisions(state, tank) {
     }
     tank.turnCur = yawNow;
     tank.speedCur = (tank.trackL + tank.trackR) / 2;
+    // Preserve translation ALONG the wall: contact may stall a track and
+    // weaken the pivot, but the hull should still travel along the wall
+    // (track pressed to it, flank sliding) instead of just twisting in
+    // place. Keep the commanded speed's tangential share (relative to the
+    // wall normal); head-on that share is ~0, so the stop is preserved.
+    const dWall = f.x * (wnx ?? nx) + f.z * (wnz ?? nz);
+    const tang = Math.sqrt(Math.max(0, 1 - dWall * dWall));
+    const sTang = (tank.cmdSpeed || 0) * tang;
+    if (preserveTangential && Math.abs(sTang) > Math.abs(tank.speedCur)) {
+      tank.speedCur = sTang;
+      tank.trackL = sTang + yawNow * TRACK_D;
+      tank.trackR = sTang - yawNow * TRACK_D;
+    }
   };
   const hullCorners = (cx, cz) => {
     const out = [];
@@ -301,8 +316,22 @@ export function resolveTankCollisions(state, tank) {
       } else {
         side = (blockL && blockR) ? 0 : (blockR ? 1 : -1);
       }
+      // Wall (face) normal from the closest point on the rect: tangential
+      // slide is measured against the face, not the SAT push-out axis.
+      let wnx = hit.nx, wnz = hit.nz;
+      {
+        const cpx = clamp(tank.x, ob.x - ob.w / 2, ob.x + ob.w / 2);
+        const cpz = clamp(tank.z, ob.z - ob.d / 2, ob.z + ob.d / 2);
+        let fx = 0, fz = 0;
+        if (cpx <= ob.x - ob.w / 2 + 1e-6) fx = -1; else if (cpx >= ob.x + ob.w / 2 - 1e-6) fx = 1;
+        if (cpz <= ob.z - ob.d / 2 + 1e-6) fz = -1; else if (cpz >= ob.z + ob.d / 2 - 1e-6) fz = 1;
+        if (fx !== 0 || fz !== 0) {
+          const fl = Math.hypot(fx, fz);
+          wnx = fx / fl; wnz = fz / fl;
+        }
+      }
       tank.x += hit.nx * hit.pen; tank.z += hit.nz * hit.pen;
-      applyContact(hit.nx, hit.nz, side);
+      applyContact(hit.nx, hit.nz, side, wnx, wnz);
     }
   }
   const ex = Math.abs(f.x) * halfL + Math.abs(rv.x) * halfW;
@@ -673,6 +702,7 @@ function updateTank(state, tank, input, dt) {
   tank.speedCur = s;
   tank.turnCur = q / TRACK_D;
   tank.cmdYaw = diffTarget / TRACK_D; // driver-commanded yaw this tick
+  tank.cmdSpeed = baseTarget; // driver-demanded center speed this tick
   const prevHullAngle = tank.hullAngle;
   tank.hullAngle = wrapAngle(tank.hullAngle + tank.turnCur * dt);
   const hullDelta = wrapAngle(tank.hullAngle - prevHullAngle);
