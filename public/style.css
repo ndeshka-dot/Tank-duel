@@ -31,15 +31,15 @@ body {
 /* Screen-space HP/charge bars (attached to the camera, projected per-frame) */
 .plate-overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
 .hpbars {
-  position: absolute; left: 0; top: 0; width: 96px;
-  display: none; flex-direction: column; gap: 3px; will-change: transform;
+  position: absolute; left: 0; top: 0; width: 88px;
+  display: none; flex-direction: column; gap: 2px; will-change: transform;
 }
 .hpbars .bar {
-  height: 9px; border-radius: 6px; overflow: hidden;
+  height: 6px; border-radius: 4px; overflow: hidden;
   background: rgba(12,10,6,.68); border: 1px solid rgba(0,0,0,.85);
   box-shadow: 0 1px 3px rgba(0,0,0,.5);
 }
-.hpbars .fill { height: 100%; width: 100%; border-radius: 6px; transition: width .12s linear; }
+.hpbars .fill { height: 100%; width: 100%; border-radius: 4px; transition: width .12s linear; }
 .hpbars .fill.hp { background: linear-gradient(180deg, #8fe36a, #4da52c); }
 .hpbars .fill.wp { background: linear-gradient(180deg, #ffc35e, #e8890c); }
 #vignette {

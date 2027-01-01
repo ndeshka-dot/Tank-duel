@@ -202,6 +202,8 @@ console.log('All simulation tests passed.');
 
   const s2 = createMatch({ seed: 22 });
   run(s2, 180, () => [emptyInput(), emptyInput()]);
+  // Clear north lane so the run is not cut short by the centre obstacle
+  s2.tanks[0].x = -18; s2.tanks[0].z = 12; s2.tanks[0].hullAngle = Math.PI / 2;
   s2.tanks[0].nitro = 6;
   const fwd = { ...emptyInput(), move: 1 };
   run(s2, 60, () => [fwd, emptyInput()]);
