@@ -39,6 +39,8 @@ function run(state, ticks, inputsFn) {
   assert.ok(s.events.some(e => e.type === 'railgunWarmup'), 'warmup event (muzzle flash) expected');
   let beams = stepCount(emptyInput(), 20); // released already: shot must still come after the delay
   assert.equal(beams, 0, 'no shot during the first moments of warmup');
+  assert.ok(s.tanks[0].wp < 75 && s.tanks[0].wp > 5,
+    'balloon must drain during warmup, got ' + s.tanks[0].wp);
   beams += stepCount(emptyInput(), 40);
   assert.equal(beams, 1, 'exactly one beam after the warmup delay');
   assert.equal(s.tanks[0].gunState, 'reload', 'shot must trigger the long reload');

@@ -254,13 +254,33 @@ export class AudioEngine {
 
   // Rising charge whine while the barrel warms up (demasks the shooter).
   warmupRailgun(power = false, own = true) {
+    // Authentic charge sound: the first ~0.62s of the shot recording is the
+    // barrel charging up (the bang lands at ~1.05s; the shot itself plays
+    // the clip from 0.98s). Soft fade-out before the bang — no click/plunk.
+    if (this.playOneShot('railgun', own ? 0.9 : 0.35, null, { dur: 0.62 })) return;
+    // Fallback (sample not loaded yet): smooth rising whine, soft attack.
     const ctx = this.ensure();
     if (!ctx) return;
-    const dur = power ? 0.8 : 0.6;
-    const vol = own ? 0.13 : 0.045;
-    this.tone(power ? 170 : 210, power ? 1500 : 1180, dur, vol, 'sawtooth');
-    this.tone(85, 330, dur, vol * 0.65, 'square');
-    this.noise(dur * 0.9, vol * 0.5, 5200, 'highpass');
+    const t = ctx.currentTime;
+    const dur = 0.6;
+    const vol = own ? 0.16 : 0.06;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.09);
+    g.gain.setValueAtTime(vol, t + dur - 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.02);
+    g.connect(this.out());
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(180, t);
+    o.frequency.exponentialRampToValueAtTime(1100, t + dur);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 2600;
+    o.connect(f).connect(g);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+    this.noise(dur, vol * 0.35, 3800, 'highpass', 0.06);
   }
 
   railgun(power = false, charge = 1) {
