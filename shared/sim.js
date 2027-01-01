@@ -33,6 +33,9 @@ export const ARENA = {
 //   anti-inertial turning accel 280 deg/s^2 when the turn input reverses.
 const DEG = Math.PI / 180;
 export const ANTI_INERTIAL_TURN_ACCEL = 280 * DEG;
+// Half the distance between the two track centers (m). Yaw rate comes from
+// the track speed difference: turnRate = (vLeft - vRight) / (2 * TRACK_D).
+export const TRACK_D = 0.62;
 export const HULLS = {
   wasp: {
     id: 'wasp', name: 'Олд Васп M3', desc: 'Лёгкий и самый быстрый корпус',
@@ -107,6 +110,7 @@ function makeTank(index, loadout, name) {
     reloadDur: 5,
     speedCur: 0,
     turnCur: 0,
+    trackL: 0, trackR: 0, // individual track speeds (differential drive)
     nitro: 0, // seconds of nitro (pickup) left: +30% speed, +0.5 accel
     alive: true,
     recoil: 0,
@@ -163,7 +167,7 @@ export function resetRound(state) {
     t.wp = t.maxWp = 100;
     t.fireCd = 0; t.gunState = 'ready'; t.prevFire = false;
     t.warmupLeft = 0; t.warmupDur = 0; t.warmupPower = false; t.warmup01 = 0; t.reloadDur = turretReloadOf(t);
-    t.speedCur = 0; t.turnCur = 0; t.nitro = 0;
+    t.speedCur = 0; t.turnCur = 0; t.trackL = 0; t.trackR = 0; t.nitro = 0;
     t.alive = true; t.recoil = 0; t.hitFlash = 0;
   }
 }
@@ -216,30 +220,62 @@ export function resolveTankCollisions(state, tank) {
   const hull = HULLS[tank.loadout?.hull];
   const halfW = hull?.halfW ?? r * 0.9, halfL = hull?.halfL ?? r;
   const f = dirFromAngle(tank.hullAngle);
-  // Wall contact: a near-head-on hit (forward within ~30 deg of the wall
-  // normal) stops the hull dead. At a shallower angle the hull keeps its
-  // speed and slides along the wall (push-out cancels the penetration), so
-  // leaning on the wall with the side still creeps and settles parallel
-  // instead of freezing nose-in.
-  const stopInto = (nx, nz) => {
-    const d = f.x * nx + f.z * nz;
-    if ((tank.speedCur || 0) * d < 0 && Math.abs(d) > 0.85) tank.speedCur = 0;
+  const rv = { x: f.z, z: -f.x }; // hull right axis
+  // Track contact: a track driving into a wall stalls (its speed is zeroed);
+  // the other track keeps driving, so the hull pivots around the blocked
+  // side and settles parallel to the wall instead of sliding nose-first
+  // into it or freezing. Frontal contact (wall normal mostly along forward)
+  // stalls both tracks: head-on hit = full stop.
+  const ensureTracks = () => {
+    if (!Number.isFinite(tank.trackL) || !Number.isFinite(tank.trackR)) {
+      const s0 = tank.speedCur || 0, q0 = (tank.turnCur || 0) * TRACK_D;
+      tank.trackL = s0 + q0; tank.trackR = s0 - q0;
+    }
+  };
+  const applyContact = (cx, cz, nx, nz) => {
+    ensureTracks();
+    const relx = cx - tank.x, relz = cz - tank.z;
+    const lat = relx * rv.x + relz * rv.z;
+    const dFwd = f.x * nx + f.z * nz;
+    const dLat = rv.x * nx + rv.z * nz;
+    if (Math.abs(dLat) > Math.abs(dFwd)) {
+      // Side contact: stall only the track on the contact side.
+      if (lat >= 0) { if (tank.trackR * dFwd < 0) tank.trackR = 0; }
+      else if (tank.trackL * dFwd < 0) tank.trackL = 0;
+    } else {
+      // Frontal contact: stall whichever tracks drive into the wall.
+      if (tank.trackL * dFwd < 0) tank.trackL = 0;
+      if (tank.trackR * dFwd < 0) tank.trackR = 0;
+    }
+    tank.speedCur = (tank.trackL + tank.trackR) / 2;
+    tank.turnCur = (tank.trackL - tank.trackR) / (2 * TRACK_D);
   };
   for (const ob of ARENA.obstacles) {
     const hit = obbVsAabb(tank.x, tank.z, tank.hullAngle, halfW, halfL, ob);
     if (hit) {
       tank.x += hit.nx * hit.pen; tank.z += hit.nz * hit.pen;
-      stopInto(hit.nx, hit.nz);
+      const cxp = clamp(tank.x, ob.x - ob.w / 2, ob.x + ob.w / 2);
+      const czp = clamp(tank.z, ob.z - ob.d / 2, ob.z + ob.d / 2);
+      applyContact(cxp, czp, hit.nx, hit.nz);
     }
   }
-  const rv = { x: f.z, z: -f.x };
   const ex = Math.abs(f.x) * halfL + Math.abs(rv.x) * halfW;
   const ez = Math.abs(f.z) * halfL + Math.abs(rv.z) * halfW;
   const limX = ARENA.halfW - ex - 0.55, limZ = ARENA.halfD - ez - 0.55;
-  if (tank.x > limX) { tank.x = limX; stopInto(-1, 0); }
-  if (tank.x < -limX) { tank.x = -limX; stopInto(1, 0); }
-  if (tank.z > limZ) { tank.z = limZ; stopInto(0, -1); }
-  if (tank.z < -limZ) { tank.z = -limZ; stopInto(0, 1); }
+  const cornerToward = (sx, sz) => {
+    let bestC = null, bestScore = -Infinity;
+    for (const sf of [-1, 1]) for (const sr of [-1, 1]) {
+      const cx = tank.x + f.x * halfL * sf + rv.x * halfW * sr;
+      const cz = tank.z + f.z * halfL * sf + rv.z * halfW * sr;
+      const score = cx * sx + cz * sz;
+      if (score > bestScore) { bestScore = score; bestC = { x: cx, z: cz }; }
+    }
+    return bestC;
+  };
+  if (tank.x > limX) { tank.x = limX; const c = cornerToward(1, 0); applyContact(c.x, c.z, -1, 0); }
+  if (tank.x < -limX) { tank.x = -limX; const c = cornerToward(-1, 0); applyContact(c.x, c.z, 1, 0); }
+  if (tank.z > limZ) { tank.z = limZ; const c = cornerToward(0, 1); applyContact(c.x, c.z, 0, -1); }
+  if (tank.z < -limZ) { tank.z = -limZ; const c = cornerToward(0, -1); applyContact(c.x, c.z, 0, 1); }
   // Tank vs tank separation
   const other = state.tanks[1 - tank.index];
   if (other.alive) {
@@ -304,7 +340,10 @@ function fireRailgunBeam(state, tank, turret, power) {
   // Shot recoil kicks the hull: impulse opposite the turret direction,
   // projected onto the hull's forward axis (scalar speed model).
   const relAngle = wrapAngle(tank.turretAngle - tank.hullAngle);
-  tank.speedCur = (tank.speedCur || 0) - Math.cos(relAngle) * (power ? 1.8 : 1.3);
+  const kick = -Math.cos(relAngle) * (power ? 1.8 : 1.3);
+  tank.speedCur = (tank.speedCur || 0) + kick;
+  if (Number.isFinite(tank.trackL)) tank.trackL += kick;
+  if (Number.isFinite(tank.trackR)) tank.trackR += kick;
   const dir = dirFromAngle(tank.turretAngle);
   const muzzle = 1.7 + tank.radius * 0.42;
   const ox = tank.x + dir.x * muzzle;
@@ -556,28 +595,39 @@ function updateTank(state, tank, input, dt) {
   if (!tank.alive) return;
   const inp = input || emptyInput();
 
-  // Tanki 2013 handling: rigid MoveTowards to the target turn rate and
-  // ground speed (no drag inertia). Turning is its own axis — same rate
-  // standing still or at full speed. Reversing the turn input uses the
-  // anti-inertial turning acceleration.
+  // Tracked differential drive: the tank rides on TWO tracks, each with its
+  // own speed. Center speed = average of the tracks, yaw rate = difference
+  // between them. Decomposed into center (s) + differential (q = yaw*TRACK_D)
+  // MoveTowards targets keep the 2013 patch numbers in free space (top
+  // speed, lateral accel, turn rate/accel, anti-inertial on turn reversal,
+  // pivot-in-place when the tracks counter-rotate). Wall contact can stall
+  // a single track (see resolveTankCollisions), which pivots the hull
+  // around the blocked side — how a real tracked vehicle steers.
   tank.nitro = Math.max(0, (tank.nitro || 0) - dt);
   const nitroOn = tank.nitro > 0;
-  const targetTurn = clamp(inp.turn || 0, -1, 1) * hull.turn;
-  tank.turnCur = tank.turnCur || 0;
-  let turnRate = hull.turnAccel;
-  if (targetTurn !== 0 && Math.sign(targetTurn) !== Math.sign(tank.turnCur)) {
-    turnRate = ANTI_INERTIAL_TURN_ACCEL;
+  const move = clamp(inp.move || 0, -1, 1);
+  const maxSpeed = hull.speed * (nitroOn ? 1.3 : 1);
+  const baseTarget = move >= 0 ? move * maxSpeed : move * maxSpeed * 0.68;
+  const diffTarget = clamp(inp.turn || 0, -1, 1) * hull.turn * TRACK_D;
+  let vL = tank.trackL, vR = tank.trackR;
+  if (!Number.isFinite(vL) || !Number.isFinite(vR)) {
+    const s0 = tank.speedCur || 0, q0 = (tank.turnCur || 0) * TRACK_D;
+    vL = s0 + q0; vR = s0 - q0;
   }
-  tank.turnCur += clamp(targetTurn - tank.turnCur, -turnRate * dt, turnRate * dt);
+  let s = (vL + vR) / 2, q = (vL - vR) / 2;
+  const accel = (hull.accel || 13) + (nitroOn ? 0.5 : 0);
+  s += clamp(baseTarget - s, -accel * dt, accel * dt);
+  let qRate = hull.turnAccel * TRACK_D;
+  if (diffTarget !== 0 && Math.sign(diffTarget) !== Math.sign(q)) {
+    qRate = ANTI_INERTIAL_TURN_ACCEL * TRACK_D;
+  }
+  q += clamp(diffTarget - q, -qRate * dt, qRate * dt);
+  tank.trackL = s + q; tank.trackR = s - q;
+  tank.speedCur = s;
+  tank.turnCur = q / TRACK_D;
   const prevHullAngle = tank.hullAngle;
   tank.hullAngle = wrapAngle(tank.hullAngle + tank.turnCur * dt);
   const hullDelta = wrapAngle(tank.hullAngle - prevHullAngle);
-  const move = clamp(inp.move || 0, -1, 1);
-  const maxSpeed = hull.speed * (nitroOn ? 1.3 : 1);
-  const targetSpeed = move >= 0 ? move * maxSpeed : move * maxSpeed * 0.68;
-  tank.speedCur = tank.speedCur || 0;
-  const accel = (hull.accel || 13) + (nitroOn ? 0.5 : 0);
-  tank.speedCur += clamp(targetSpeed - tank.speedCur, -accel * dt, accel * dt);
   const dir = dirFromAngle(tank.hullAngle);
   tank.x += dir.x * tank.speedCur * dt;
   tank.z += dir.z * tank.speedCur * dt;
@@ -676,7 +726,7 @@ export function snapshot(state) {
       wp: Math.round(t.wp), maxWp: t.maxWp,
       alive: t.alive, recoil: +t.recoil.toFixed(3), hitFlash: +t.hitFlash.toFixed(3),
       gunState: t.gunState || 'ready', warmup01: +(t.warmup01 || 0).toFixed(3), speedCur: +(t.speedCur || 0).toFixed(3),
-      nitro: +(t.nitro || 0).toFixed(2),
+      nitro: +(t.nitro || 0).toFixed(2), turnCur: +(t.turnCur || 0).toFixed(4),
       kills: t.kills,
     })),
     shells: state.shells.map(s => ({
