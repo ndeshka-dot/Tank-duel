@@ -253,6 +253,7 @@ class TankModel {
     this.nameplate = this.makeNameplate();
     this.root.add(this.nameplate);
     this.lastPlate = '';
+    this.isOwn = this.index === 0;
   }
 
   // Archive model: Old Wasp/Hornet M3 hull + Old Railgun M3 turret.
@@ -455,37 +456,39 @@ class TankModel {
   }
 
   updatePlate(tank) {
-    const key = `${tank.name}|${Math.round(tank.hp)}|${Math.round(tank.wp)}|${tank.alive}`;
+    // Own tank: HP + charge bars at turret level, no nickname.
+    // Enemy: nickname only, floating higher. Local 2P: both get bars.
+    this.nameplate.position.y = this.isOwn ? 1.85 : 2.45;
+    const key = `${tank.name}|${Math.round(tank.hp)}|${Math.round(tank.wp)}|${tank.alive}|${this.isOwn ? 1 : 0}`;
     if (key === this.lastPlate) return;
     this.lastPlate = key;
     const g = this.plateCanvas.getContext('2d');
     g.clearRect(0, 0, 256, 72);
-    // Tanki-style floating bars above the tank (see reference screenshots):
-    // name with outline, segmented HP bar (yellow on dark red), charge bar.
-    g.font = '900 16px "Trebuchet MS", Arial';
-    g.textAlign = 'center';
-    g.lineWidth = 4;
-    g.strokeStyle = 'rgba(8,10,6,0.9)';
-    const nm = tank.name.slice(0, 14);
-    g.strokeText(nm, 128, 20);
-    g.fillStyle = '#ffffff';
-    g.fillText(nm, 128, 20);
-    const segBar = (x, y, w, h, frac, fill, bg, n) => {
-      g.fillStyle = 'rgba(10,8,6,0.55)';
-      g.fillRect(x - 2, y - 2, w + 4, h + 4);
-      g.fillStyle = bg;
-      g.fillRect(x, y, w, h);
-      g.fillStyle = fill;
-      g.fillRect(x, y, w * clamp(frac, 0, 1), h);
-      g.fillStyle = 'rgba(12,10,8,0.9)';
-      for (let i = 1; i < n; i++) g.fillRect(x + Math.floor(w * i / n), y, 1, h);
-      g.strokeStyle = 'rgba(12,10,8,0.9)';
-      g.lineWidth = 1;
-      g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-    };
-    const hpFrac = clamp(tank.hp / tank.maxHp, 0, 1);
-    segBar(33, 27, 190, 10, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#ffc61a', '#7d1c10', 10);
-    segBar(43, 42, 170, 7, clamp(tank.wp / tank.maxWp, 0, 1), '#46c6e8', '#123a4d', 8);
+    if (!this.isOwn) {
+      g.font = '900 17px "Trebuchet MS", Arial';
+      g.textAlign = 'center';
+      g.lineWidth = 4;
+      g.strokeStyle = 'rgba(8,10,6,0.9)';
+      const nm = tank.name.slice(0, 14);
+      g.strokeText(nm, 128, 36);
+      g.fillStyle = '#ffffff';
+      g.fillText(nm, 128, 36);
+    } else {
+      const bar = (x, y, w, h, frac, fill, bg) => {
+        g.fillStyle = 'rgba(10,8,6,0.55)';
+        g.fillRect(x - 2, y - 2, w + 4, h + 4);
+        g.fillStyle = bg;
+        g.fillRect(x, y, w, h);
+        g.fillStyle = fill;
+        g.fillRect(x, y, w * clamp(frac, 0, 1), h);
+        g.strokeStyle = 'rgba(12,10,8,0.9)';
+        g.lineWidth = 1;
+        g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      };
+      const hpFrac = clamp(tank.hp / tank.maxHp, 0, 1);
+      bar(33, 22, 190, 11, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#ffc61a', '#7d1c10');
+      bar(33, 38, 190, 9, clamp(tank.wp / tank.maxWp, 0, 1), '#46c6e8', '#123a4d');
+    }
     this.plateTex.needsUpdate = true;
   }
 
@@ -936,11 +939,12 @@ export class World3D {
     }
   }
 
-  syncTanks(tanks, dt) {
+  syncTanks(tanks, dt, ownIndex = 0, bothBars = false) {
     this.lastTanks = tanks;
     for (let i = 0; i < 2; i++) {
       const t = tanks[i], m = this.tanks[i];
       if (!t || !m) continue;
+      m.isOwn = bothBars || i === ownIndex;
       m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive, t.charge || 0);
       m.updatePlate(t);
       m.flashTime = Math.max(0, m.flashTime - dt);

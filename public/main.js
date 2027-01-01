@@ -166,16 +166,6 @@ function updateHUD(view, ownIndex) {
   $('round-num').textContent = view.round;
   for (let i = 0; i < 2; i++) {
     $(`hud-name-${i}`).textContent = t[i].name;
-    $(`panel-name-${i}`).textContent = t[i].name;
-    $(`loadout-${i}`).textContent = `${HULLS[t[i].loadout.hull].name} / ${TURRETS[t[i].loadout.turret].name}`;
-    const hpPct = clamp(t[i].hp / t[i].maxHp, 0, 1) * 100;
-    const wpPct = clamp(t[i].wp / t[i].maxWp, 0, 1) * 100;
-    $(`hp-bar-${i}`).style.width = `${hpPct}%`;
-    $(`wp-bar-${i}`).style.width = `${wpPct}%`;
-    $(`hp-bar-${i}`).classList.toggle('low', hpPct < 30);
-    $(`wp-bar-${i}`).classList.toggle('low', wpPct < 25);
-    $(`hp-val-${i}`).textContent = Math.round(t[i].hp);
-    $(`wp-val-${i}`).textContent = Math.round(t[i].wp);
   }
   const timer = $('timer');
   timer.textContent = view.phase === 'playing' ? Math.ceil(view.phaseTimer) : '--';
@@ -229,13 +219,6 @@ function updateHUD(view, ownIndex) {
     ? `ПЕРЕЗАРЯДКА… ${Math.round(own.wp || 0)}%`
     : '';
   $('wp-warning').classList.toggle('hidden', !(reloadingOwn || (wpWarnTimer > 0 && !wpOk)));
-  $('wp-hint-0').textContent = mode === 'local2p'
-    ? 'WASD · ЛКМ' : 'Стрелки/WASD · Z→/X← башня · C исходная';
-  $('wp-hint-1').textContent = mode === 'local2p'
-    ? 'Стрелки · Z→/X← башня · C исходная · Enter' : `HP ${t[1].hp} · ЗАРЯД ${t[1].wp}`;
-  $('controls-hint').innerHTML = mode === 'local2p'
-    ? '<span><b>ИГРОК 1:</b> WASD + ЛКМ · башня R/F</span><span><b>ИГРОК 2:</b> стрелки — ход · Z→/X← — башня · C — исходная · Enter — выстрел</span><span><b>ESC</b> меню</span>'
-    : '<span><b>СТРЕЛКИ</b> движение</span><span><b>Z/X</b> башня →/←</span><span><b>C</b> башня в исходную</span><span><b>SPACE/ЛКМ</b> выстрел после разогрева 0,6 с · перезарядка 5 с</span><span><b>Q/E</b> камера ближе/дальше</span><span><b>WASD</b> тоже работают</span>';
 }
 
 // ---------------------------------------------------------------------------
@@ -743,7 +726,7 @@ function frame(now) {
   }
 
   if (view) {
-    world.syncTanks(view.tanks, dt);
+    world.syncTanks(view.tanks, dt, ownIndex, mode === 'local2p');
     world.syncEntities(view.shells, view.pickups, dt);
     const own = view.tanks[ownIndex];
     const turret = own ? TURRETS[own.loadout.turret] : TURRETS.railgun;
