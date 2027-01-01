@@ -524,7 +524,7 @@ class TankModel {
     this.trackTexL.offset.x += d;
   }
 
-  triggerFlash() { this.flashTime = 0.11; }
+  triggerFlash() { this.flashTime = 0.22; }
 }
 
 export class World3D {
@@ -549,6 +549,13 @@ export class World3D {
     this.camRadius = 11;       // smoothed current radius
     this.camFollowSpeed = 5;   // CameraMovementSpeed: position follow rate (1/s)
     this.camTargetSpeed = 8;   // look-target follow rate (1/s)
+    // Old-railgun charge sprites (terminal-cs/TO-Assets, old/m3):
+    // part1 = charging orb, part2 = starburst, part3 = muzzle star flash.
+    this.chargeTex = [1, 2, 3].map(i => {
+      const t = new THREE.TextureLoader().load(`textures/charge_part${i}.png`);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    });
     this.shake = 0;
     this.menuCamera = true;
     this.time = 0;
@@ -961,10 +968,25 @@ export class World3D {
       // charges up — this demasks the shooter, exactly like classic Tanki.
       const warming = t.gunState === 'warmup';
       const w01 = warming ? clamp(t.warmup01 || 0, 0, 1) : 0;
-      const demask = warming ? clamp(0.15 + 0.65 * w01 + Math.sin(this.time * 42) * 0.18 * w01, 0, 0.95) : 0;
-      m.flash.material.opacity = Math.max(m.flashTime > 0 ? m.flashTime / 0.11 : 0, demask);
-      const flashScale = warming ? 1.1 + w01 * 1.7 : 1.8;
-      m.flash.scale.set(flashScale, flashScale, 1);
+      const demask = warming ? clamp(0.2 + 0.7 * w01 + Math.sin(this.time * 42) * 0.18 * w01, 0, 0.95) : 0;
+      const shotP = m.flashTime > 0 ? m.flashTime / 0.22 : 0;
+      m.flash.material.opacity = Math.max(shotP, demask);
+      const sheet = this.chargeTex;
+      if (sheet && sheet[0].image) {
+        // Charging: orb grows at the muzzle; pre-shot flare at the end.
+        // Shot: starburst frame, then the star flash frame.
+        const want = warming ? (w01 > 0.85 ? sheet[1] : sheet[0]) : (shotP > 0.5 ? sheet[1] : sheet[2]);
+        if (m.flash.material.map !== want) {
+          m.flash.material.map = want;
+          m.flash.material.color.setHex(0xffffff);
+          m.flash.material.needsUpdate = true;
+        }
+        const fs = warming ? 1.0 + w01 * 1.8 : (shotP > 0 ? 2.6 - shotP * 0.6 : 1.8);
+        m.flash.scale.set(fs, fs, 1);
+      } else {
+        const flashScale = warming ? 1.1 + w01 * 1.7 : 1.8;
+        m.flash.scale.set(flashScale, flashScale, 1);
+      }
       // Animated treads + dust kicked up under each track
       const groundSpeed = t.speedCur || 0;
       m.animateTracks(t.alive ? groundSpeed : 0, dt);
