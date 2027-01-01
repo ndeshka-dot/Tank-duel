@@ -326,6 +326,9 @@ function updateRailgun(state, tank, inp, dt) {
   if (tank.gunState === 'warmup') {
     tank.warmupLeft -= dt;
     tank.warmup01 = clamp(1 - tank.warmupLeft / (tank.warmupDur || turret.warmupTime || 0.6), 0, 1);
+    // The balloon empties INTO the shot: it drains 100% -> 0 over the warmup,
+    // then starts refilling from zero once the beam has fired (reload).
+    tank.wp = Math.max(0, 100 * (1 - tank.warmup01));
     if (tank.warmupLeft <= 0) {
       const power = !!tank.warmupPower;
       fireRailgunBeam(state, tank, turret, power);
