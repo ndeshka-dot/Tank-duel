@@ -238,16 +238,21 @@ export function resolveTankCollisions(state, tank) {
     const dFwd = f.x * nx + f.z * nz;
     if (side <= 0 && tank.trackL * dFwd < 0) tank.trackL = 0;
     if (side >= 0 && tank.trackR * dFwd < 0) tank.trackR = 0;
-    // Re-derive center speed / yaw rate, capping yaw at the hull's turning
-    // speed: the excess differential is scrubbed away at the blocked track
-    // instead of spinning the hull unrealistically fast around the corner.
-    const sMid = (tank.trackL + tank.trackR) / 2;
+    // Cap the resulting yaw at the hull's turning speed by scaling BOTH
+    // track speeds down proportionally. The blocked track stays at 0 and
+    // the free track is cut to match — one working track delivers one
+    // track's worth of power; it must not keep driving at full speed (and
+    // certainly must not resurrect the blocked track) as if both worked.
     const maxTurn = hull?.turn ?? 2;
-    const yaw = clamp((tank.trackL - tank.trackR) / (2 * TRACK_D), -maxTurn, maxTurn);
-    tank.turnCur = yaw;
-    tank.speedCur = sMid;
-    tank.trackL = sMid + yaw * TRACK_D;
-    tank.trackR = sMid - yaw * TRACK_D;
+    let yawNow = (tank.trackL - tank.trackR) / (2 * TRACK_D);
+    if (Math.abs(yawNow) > maxTurn) {
+      const k = maxTurn / Math.abs(yawNow);
+      tank.trackL *= k;
+      tank.trackR *= k;
+      yawNow = (tank.trackL - tank.trackR) / (2 * TRACK_D);
+    }
+    tank.turnCur = yawNow;
+    tank.speedCur = (tank.trackL + tank.trackR) / 2;
   };
   const hullCorners = (cx, cz) => {
     const out = [];
