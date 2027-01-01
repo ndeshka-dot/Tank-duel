@@ -6,6 +6,8 @@ const TEAM_COLORS = [0x3c86d8, 0xd9533c];
 const TEAM_ACCENTS = [0xa8d6ff, 0xffc19c];
 // Light tints multiplied over the grayscale archive textures (lightmap x details)
 const TEAM_TINTS = [0x8fc2ff, 0xffa084];
+// Tank paints baked over the lightmap base only (details overlay untouched)
+const TEAM_PAINTS = ['#3a7bd5', '#d8402a'];
 
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -166,25 +168,41 @@ function makeTreadTexture() {
   return tex;
 }
 
-async function combinedTankTexture(dir) {
+async function loadModelImages(dir) {
   const texLoader = new THREE.TextureLoader();
   const [light, details] = await Promise.all([
     texLoader.loadAsync(`models/${dir}/lightmap.jpg`),
     texLoader.loadAsync(`models/${dir}/details.png`),
   ]);
+  return { light: light.image, details: details.image };
+}
+
+// Layer order: lightmap (shaded metal base) -> paint tint (multiply, base
+// only) -> details overlay at full PNG color (source-over, never tinted).
+function bakeTankTexture(images, paintHex = null) {
   const c = document.createElement('canvas');
-  c.width = light.image.width;
-  c.height = light.image.height;
+  c.width = images.light.width;
+  c.height = images.light.height;
   const g = c.getContext('2d');
-  // lightmap is the shaded metal base; details is a transparent overlay
-  // (black tracks, red railgun parts). Draw details OVER it at full PNG
-  // color — multiplying would darken the detail colors (roles were swapped).
-  g.drawImage(light.image, 0, 0);
-  g.drawImage(details.image, 0, 0, c.width, c.height);
+  g.drawImage(images.light, 0, 0);
+  if (paintHex) {
+    g.globalCompositeOperation = 'multiply';
+    g.fillStyle = paintHex;
+    g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'source-over';
+  }
+  g.drawImage(images.details, 0, 0, c.width, c.height);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
+}
+
+const paintedTexCache = new Map();
+function paintedTankTexture(tpl, paintHex) {
+  const key = `${tpl.dir}|${paintHex}`;
+  if (!paintedTexCache.has(key)) paintedTexCache.set(key, bakeTankTexture(tpl.images, paintHex));
+  return paintedTexCache.get(key);
 }
 
 async function prepareModelTemplate(dir, mainName, helperNames, targetLength, pivotFromRear = null) {
@@ -204,7 +222,8 @@ async function prepareModelTemplate(dir, mainName, helperNames, targetLength, pi
   });
   if (!mainMesh) throw new Error(`Main mesh "${mainName}" not found in ${dir}/object.3ds`);
 
-  const tex = await combinedTankTexture(dir);
+  const images = await loadModelImages(dir);
+  const tex = bakeTankTexture(images);
   mainMesh.geometry.clearGroups();
   mainMesh.material = new THREE.MeshStandardMaterial({
     map: tex, roughness: 0.58, metalness: 0.32,
@@ -232,7 +251,7 @@ async function prepareModelTemplate(dir, mainName, helperNames, targetLength, pi
   outer.scale.setScalar(s);
   outer.updateMatrixWorld(true);
 
-  const out = { group: outer, size: size.multiplyScalar(s) };
+  const out = { group: outer, size: size.multiplyScalar(s), dir, images };
   for (const [name, mesh] of Object.entries(helpers)) {
     // Use the geometry center: TDSLoader mesh.position is not the visual center
     out[name] = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3());
@@ -275,7 +294,10 @@ class TankModel {
       o.receiveShadow = true;
       if (o.name === 'hull') {
         o.material = (Array.isArray(o.material) ? o.material[0] : o.material).clone();
-        o.material.color.setHex(0xffffff); // details.png keeps its original PNG colors — no team tint
+        // Paint over the lightmap base; details overlay keeps PNG colors.
+        o.material.map = paintedTankTexture(hullTpl, TEAM_PAINTS[this.index]);
+        o.material.color.setHex(0xffffff);
+        o.material.needsUpdate = true;
         this.bodyMat = o.material;
       }
     });
@@ -305,7 +327,9 @@ class TankModel {
       o.receiveShadow = true;
       if (o.name === 'turret10') {
         o.material = (Array.isArray(o.material) ? o.material[0] : o.material).clone();
-        o.material.color.setHex(0xffffff); // details.png keeps its original PNG colors — no team tint
+        o.material.map = paintedTankTexture(turretTpl, TEAM_PAINTS[this.index]);
+        o.material.color.setHex(0xffffff);
+        o.material.needsUpdate = true;
         this.turretMat = o.material;
       }
     });
