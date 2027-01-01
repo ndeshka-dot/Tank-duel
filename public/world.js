@@ -816,20 +816,10 @@ export class World3D {
           break;
         }
         case 'railgun': {
-          const d = dirFromAngle(ev.dir);
-          const ex = ev.x + d.x * ev.len, ez = ev.z + d.z * ev.len;
+          // Only the new charge-sheet muzzle sprites (triggerFlash). The old
+          // cylinder beam, impact bursts and ring are removed for good.
           const model = this.tanks[ev.tank];
           if (model) model.triggerFlash();
-          this.spawnBeam(ev.x, ev.z, ev.dir, ev.len, ev.power);
-          // Piercing beam: impact sparks on the tank it passed through,
-          // then it keeps flying to the wall/obstacle behind it.
-          const hd = (typeof ev.hitDist === 'number' && ev.hitDist >= 0) ? ev.hitDist : ev.len;
-          this.burst(ev.x + d.x * hd, ev.z + d.z * hd, ev.power ? 18 : 12, [0xbdf3ff, 0xffffff, 0xff9b3d],
-            ev.power ? 6 : 4.5, ev.hitTank >= 0 ? 0.22 : 0.16, 0.4, 0.85);
-          if (hd < ev.len - 0.05) {
-            this.burst(ex, ez, 8, [0xffe398, 0xffffff, 0xd9902b], 3.5, 0.14, 0.4, 0.85);
-          }
-          this.spawnRing(ex, ez, ev.power ? 0xffa43b : 0x9fe8ff, ev.power ? 2.6 : 1.7, 0.35);
           if (ev.tank === ownIndex) this.shake = Math.max(this.shake, ev.power ? 0.5 : 0.32);
           break;
         }
