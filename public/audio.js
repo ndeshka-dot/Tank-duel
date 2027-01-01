@@ -13,7 +13,7 @@ export class AudioEngine {
     this.loopsStarted = false;
     this.idleGain = null; this.driveGain = null; this.turretGain = null;
     this.idleSrc = null; this.driveSrc = null; this.turretSrc = null;
-    this.idleOsc = null; this.driveOsc = null;
+    this.idleOsc = null; this.driveOsc = null; this.driveNoiseSrc = null;
   }
 
   ensure() {
@@ -109,7 +109,10 @@ export class AudioEngine {
     fetch(url)
       .then(r => { if (!r.ok) throw new Error('no sample ' + url); return r.arrayBuffer(); })
       .then(ab => this.ctx.decodeAudioData(ab))
-      .then(buf => { this.samples[key] = buf; })
+      .then(buf => {
+        this.samples[key] = buf;
+        if (this.loopsStarted) this.startLoops(); // upgrade synth loops to recordings
+      })
       .catch(() => {});
   }
 
@@ -156,7 +159,30 @@ export class AudioEngine {
   }
 
   startLoops() {
-    if (this.loopsStarted || !this.ctx) return;
+    if (!this.ctx) return;
+    if (this.loopsStarted && this.idleGain) {
+      // Loops already running: only upgrade a synth loop whose recording
+      // has since loaded (samples decode async, engine may start earlier).
+      const ctx = this.ctx;
+      const loopBuffer = (key, gainNode) => {
+        const src = ctx.createBufferSource();
+        src.buffer = this.samples[key];
+        src.loop = true;
+        src.connect(gainNode);
+        src.start();
+        return src;
+      };
+      if (this.samples.idle && !this.idleSrc) {
+        if (this.idleOsc) { try { this.idleOsc.stop(); this.idleOsc.disconnect(); } catch (e) {} this.idleOsc = null; }
+        this.idleSrc = loopBuffer('idle', this.idleGain);
+      }
+      if (this.samples.drive && !this.driveSrc) {
+        if (this.driveOsc) { try { this.driveOsc.stop(); this.driveOsc.disconnect(); } catch (e) {} this.driveOsc = null; }
+        if (this.driveNoiseSrc) { try { this.driveNoiseSrc.stop(); this.driveNoiseSrc.disconnect(); } catch (e) {} this.driveNoiseSrc = null; }
+        this.driveSrc = loopBuffer('drive', this.driveGain);
+      }
+      return;
+    }
     this.loopsStarted = true;
     const ctx = this.ctx;
     const mkGain = () => {
@@ -206,6 +232,7 @@ export class AudioEngine {
       o.start();
       this.driveOsc = o;
       const n = ctx.createBufferSource();
+      this.driveNoiseSrc = n;
       n.buffer = this.noiseBuffer;
       n.loop = true;
       const bp = ctx.createBiquadFilter();
