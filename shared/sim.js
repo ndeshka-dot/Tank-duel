@@ -299,6 +299,17 @@ export function resolveTankCollisions(state, tank) {
   for (const ob of ARENA.obstacles) {
     const hit = obbVsAabb(tank.x, tank.z, tank.hullAngle, halfW, halfL, ob);
     if (hit) {
+      // Height matters: at/above the obstacle top a falling tank LANDS on
+      // it and can stand/drive up there; rising past the edge passes over.
+      // Below the top the wall behaves exactly as before (side collision).
+      const ty = tank.y || 0, tvy = tank.vy || 0;
+      if (ty >= ob.h - 0.45) {
+        if (tvy <= 0 && ty >= ob.h - 0.05) {
+          if (tvy < -2) emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
+          tank.y = ob.h; tank.vy = 0;
+        }
+        continue;
+      }
       // Which tracks are blocked? The ones whose hull corners penetrate the
       // obstacle. One corner in = that track stalls and the other pivots
       // the hull flat against the wall; both front corners in = full stop.
@@ -355,17 +366,30 @@ export function resolveTankCollisions(state, tank) {
   if (hitXm) boundSide(c => c.x < -wallX + 0.01, 1, 0);
   if (hitZp) boundSide(c => c.z > wallZ - 0.01, 0, -1);
   if (hitZm) boundSide(c => c.z < -wallZ + 0.01, 0, 1);
-  // Tank vs tank separation
+  // Tank vs tank: on the ground they separate as circles; a tank high
+  // enough in the air LANDS on top of the other (and can ride it), instead
+  // of being pushed apart through the air.
   const other = state.tanks[1 - tank.index];
   if (other.alive) {
     const dx = tank.x - other.x, dz = tank.z - other.z;
     const min = r + other.radius;
     const d2 = dx * dx + dz * dz;
     if (d2 < min * min && d2 > 1e-6) {
-      const d = Math.sqrt(d2), pen = (min - d) * 0.5;
-      const nx = dx / d, nz = dz / d;
-      tank.x += nx * pen; tank.z += nz * pen;
-      other.x -= nx * pen; other.z -= nz * pen;
+      const myY = tank.y || 0, otherY = other.y || 0;
+      const TANK_TOP = 1.55;
+      if (myY >= 1.05) {
+        if ((tank.vy || 0) <= 0) {
+          if ((tank.vy || 0) < -2) emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
+          tank.y = TANK_TOP; tank.vy = 0;
+        }
+        // rising above the foe: overlap allowed, no separation
+      } else if (otherY < 1.05) {
+        const d = Math.sqrt(d2), pen = (min - d) * 0.5;
+        const nx = dx / d, nz = dz / d;
+        tank.x += nx * pen; tank.z += nz * pen;
+        other.x -= nx * pen; other.z -= nz * pen;
+      }
+      // foe airborne above me: he is landing on me / passing over — no push
     }
   }
 }

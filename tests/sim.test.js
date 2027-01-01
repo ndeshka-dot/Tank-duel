@@ -201,6 +201,28 @@ function wrapDiff(a) {
   run(s, 60, () => [emptyInput(), emptyInput()]);
   assert.equal(s.tanks[0].y, 0, 'tank should land back on the ground');
 }
+// 11. Cheat-jump landing: tanks can land and stand on boxes and on the foe
+{
+  const s = createMatch({ seed: 41 });
+  run(s, 180, () => [emptyInput(), emptyInput()]);
+  const t = s.tanks[0];
+  const crate = { x: 0, z: 9.5, w: 5.2, d: 2.6, h: 1.8 };
+  t.x = crate.x; t.z = crate.z; t.y = 3; t.vy = -1;
+  run(s, 60, () => [emptyInput(), emptyInput()]);
+  assert.equal(t.y, crate.h, 'tank should land and stand on the crate, y=' + t.y);
+  // Drive off the edge and fall back to the ground
+  t.hullAngle = Math.PI / 2; // toward +x, off the crate's east edge
+  run(s, 120, () => [{ ...emptyInput(), move: 1 }, emptyInput()]);
+  assert.equal(t.y, 0, 'tank should fall off the crate to the ground, y=' + t.y);
+
+  const s2 = createMatch({ seed: 42 });
+  run(s2, 180, () => [emptyInput(), emptyInput()]);
+  const a = s2.tanks[0], b = s2.tanks[1];
+  a.x = 0.4; a.z = 0; a.y = 3; a.vy = -2;
+  b.x = 0; b.z = 0; b.y = 0; b.vy = 0;
+  run(s2, 60, () => [emptyInput(), emptyInput()]);
+  assert.ok(a.y >= 1.5, 'tank should land on top of the foe, y=' + a.y);
+}
 console.log('All simulation tests passed.');
 
 // 9. Railgun recoil kicks the hull backwards; nitro boosts top speed x1.3
