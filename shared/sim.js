@@ -261,6 +261,10 @@ function rayNearestBlock(ox, oz, dx, dz, maxDist) {
 
 function fireRailgunBeam(state, tank, turret, power) {
   tank.recoil = Math.max(tank.recoil, power ? 0.32 : 0.2);
+  // Shot recoil kicks the hull: impulse opposite the turret direction,
+  // projected onto the hull's forward axis (scalar speed model).
+  const relAngle = wrapAngle(tank.turretAngle - tank.hullAngle);
+  tank.speedCur = (tank.speedCur || 0) - Math.cos(relAngle) * (power ? 1.8 : 1.3);
   const dir = dirFromAngle(tank.turretAngle);
   const muzzle = 1.7 + tank.radius * 0.42;
   const ox = tank.x + dir.x * muzzle;
