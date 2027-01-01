@@ -183,6 +183,16 @@ function wrapDiff(a) {
   return a;
 }
 
+// 10. Jump (J): hop rises then lands; a jumping tank flies over the beam
+{
+  const s = createMatch({ seed: 31 });
+  run(s, 180, () => [emptyInput(), emptyInput()]);
+  stepMatch(s, [{ ...emptyInput(), jump: true }, emptyInput()], DT);
+  run(s, 18, () => [emptyInput(), emptyInput()]);
+  assert.ok(s.tanks[0].y > 0.4, 'tank should be airborne mid-jump, y=' + s.tanks[0].y);
+  run(s, 60, () => [emptyInput(), emptyInput()]);
+  assert.equal(s.tanks[0].y, 0, 'tank should land back on the ground');
+}
 console.log('All simulation tests passed.');
 
 // 9. Railgun recoil kicks the hull backwards; nitro boosts top speed x1.3
