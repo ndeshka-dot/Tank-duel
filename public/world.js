@@ -486,8 +486,8 @@ class TankModel {
         g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
       };
       const hpFrac = clamp(tank.hp / tank.maxHp, 0, 1);
-      bar(33, 22, 190, 11, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#ffc61a', '#7d1c10');
-      bar(33, 38, 190, 9, clamp(tank.wp / tank.maxWp, 0, 1), '#46c6e8', '#123a4d');
+      bar(33, 22, 190, 11, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#5fce3a', '#143d0a');
+      bar(33, 38, 190, 9, clamp(tank.wp / tank.maxWp, 0, 1), '#ffa028', '#4d2c05');
     }
     this.plateTex.needsUpdate = true;
   }
