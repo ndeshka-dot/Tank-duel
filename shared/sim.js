@@ -302,14 +302,20 @@ export function resolveTankCollisions(state, tank) {
       // Height matters: at/above the obstacle top a falling tank LANDS on
       // it and can stand/drive up there; rising past the edge passes over.
       // Below the top the wall behaves exactly as before (side collision).
+      // Support requires the tank CENTER to be over the box (small margin):
+      // a mere corner graze on the edge must not hold the tank floating in
+      // the air beside the wall.
       const ty = tank.y || 0, tvy = tank.vy || 0;
-      if (ty >= ob.h - 0.45) {
-        if (tvy <= 0 && ty >= ob.h - 0.05) {
+      const overBox = Math.abs(tank.x - ob.x) <= ob.w / 2 + 0.3
+        && Math.abs(tank.z - ob.z) <= ob.d / 2 + 0.3;
+      if (overBox && ty >= ob.h - 0.45) {
+        if (tvy <= 0) {
           if (tvy < -2) emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
           tank.y = ob.h; tank.vy = 0;
         }
         continue;
       }
+      if (ty >= ob.h - 0.45 && tvy > 0) continue; // rising past the edge
       // Which tracks are blocked? The ones whose hull corners penetrate the
       // obstacle. One corner in = that track stalls and the other pivots
       // the hull flat against the wall; both front corners in = full stop.
@@ -377,14 +383,16 @@ export function resolveTankCollisions(state, tank) {
     if (d2 < min * min && d2 > 1e-6) {
       const myY = tank.y || 0, otherY = other.y || 0;
       const TANK_TOP = 1.55;
-      if (myY >= 1.05) {
+      const d = Math.sqrt(d2);
+      const overFoe = d < other.radius + 0.35;
+      if (myY >= 1.05 && overFoe) {
         if ((tank.vy || 0) <= 0) {
           if ((tank.vy || 0) < -2) emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
           tank.y = TANK_TOP; tank.vy = 0;
         }
         // rising above the foe: overlap allowed, no separation
-      } else if (otherY < 1.05) {
-        const d = Math.sqrt(d2), pen = (min - d) * 0.5;
+      } else if (otherY < 1.05 || myY >= 1.05) {
+        const pen = (min - d) * 0.5;
         const nx = dx / d, nz = dz / d;
         tank.x += nx * pen; tank.z += nz * pen;
         other.x -= nx * pen; other.z -= nz * pen;
