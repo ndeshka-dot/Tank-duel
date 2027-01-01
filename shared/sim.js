@@ -37,12 +37,12 @@ export const HULLS = {
   wasp: {
     id: 'wasp', name: 'Олд Васп M3', desc: 'Лёгкий и самый быстрый корпус',
     hp: 82, speed: 10.0, accel: 15, turn: 100 * DEG, turnAccel: 130 * DEG,
-    wpRegen: 18.5, radius: 0.98, mass: 0.85,
+    wpRegen: 18.5, radius: 0.98, halfW: 0.87, halfL: 1.52, mass: 0.85,
   },
   hornet: {
     id: 'hornet', name: 'Олд Хорнет M3', desc: 'Прочнее Васпа, чуть медленнее',
     hp: 112, speed: 9.8, accel: 10, turn: 120 * DEG, turnAccel: 130 * DEG,
-    wpRegen: 16, radius: 1.12, mass: 1.05,
+    wpRegen: 16, radius: 1.12, halfW: 0.83, halfL: 1.52, mass: 1.05,
   },
 };
 
@@ -191,15 +191,51 @@ function circleVsRect(x, z, r, rect) {
   return { nx: 0, nz: z < rect.z ? -1 : 1, pen: pz + r };
 }
 
+function obbVsAabb(x, z, angle, halfW, halfL, rect) {
+  const f = dirFromAngle(angle);
+  const r = { x: f.z, z: -f.x };
+  const hw = rect.w / 2, hd = rect.d / 2;
+  const rel = { x: x - rect.x, z: z - rect.z };
+  const axes = [[1, 0], [0, 1], [f.x, f.z], [r.x, r.z]];
+  let best = null;
+  for (const [ax, az] of axes) {
+    const tankRad = halfL * Math.abs(f.x * ax + f.z * az) + halfW * Math.abs(r.x * ax + r.z * az);
+    const rectRad = hw * Math.abs(ax) + hd * Math.abs(az);
+    const overlap = tankRad + rectRad - Math.abs(rel.x * ax + rel.z * az);
+    if (overlap <= 0) return null;
+    if (!best || overlap < best.pen) {
+      const sign = (rel.x * ax + rel.z * az) >= 0 ? 1 : -1;
+      best = { nx: ax * sign, nz: az * sign, pen: overlap };
+    }
+  }
+  return best;
+}
+
 export function resolveTankCollisions(state, tank) {
   const r = tank.radius;
+  const hull = HULLS[tank.loadout?.hull];
+  const halfW = hull?.halfW ?? r * 0.9, halfL = hull?.halfL ?? r;
+  const f = dirFromAngle(tank.hullAngle);
+  // A wall hit stops the hull: kill forward speed when it drives into the surface.
+  const stopInto = (nx, nz) => {
+    const d = f.x * nx + f.z * nz;
+    if ((tank.speedCur || 0) * d < 0 && Math.abs(d) > 0.2) tank.speedCur = 0;
+  };
   for (const ob of ARENA.obstacles) {
-    const hit = circleVsRect(tank.x, tank.z, r, ob);
-    if (hit) { tank.x += hit.nx * hit.pen; tank.z += hit.nz * hit.pen; }
+    const hit = obbVsAabb(tank.x, tank.z, tank.hullAngle, halfW, halfL, ob);
+    if (hit) {
+      tank.x += hit.nx * hit.pen; tank.z += hit.nz * hit.pen;
+      stopInto(hit.nx, hit.nz);
+    }
   }
-  const limX = ARENA.halfW - r - 0.55, limZ = ARENA.halfD - r - 0.55;
-  tank.x = clamp(tank.x, -limX, limX);
-  tank.z = clamp(tank.z, -limZ, limZ);
+  const rv = { x: f.z, z: -f.x };
+  const ex = Math.abs(f.x) * halfL + Math.abs(rv.x) * halfW;
+  const ez = Math.abs(f.z) * halfL + Math.abs(rv.z) * halfW;
+  const limX = ARENA.halfW - ex - 0.55, limZ = ARENA.halfD - ez - 0.55;
+  if (tank.x > limX) { tank.x = limX; stopInto(-1, 0); }
+  if (tank.x < -limX) { tank.x = -limX; stopInto(1, 0); }
+  if (tank.z > limZ) { tank.z = limZ; stopInto(0, -1); }
+  if (tank.z < -limZ) { tank.z = -limZ; stopInto(0, 1); }
   // Tank vs tank separation
   const other = state.tanks[1 - tank.index];
   if (other.alive) {
@@ -684,11 +720,11 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
       if (best) target = best;
     }
     memory.target = target;
-    if (Math.random() < cfg.inaccuracy) memory.strafe *= -1;
+    if (rand(state) < cfg.inaccuracy) memory.strafe *= -1;
   }
   if (memory.nextStrafe <= 0) {
-    memory.nextStrafe = 1.8 + Math.random() * 2.4;
-    if (Math.random() < 0.45) memory.strafe *= -1;
+    memory.nextStrafe = 1.8 + rand(state) * 2.4;
+    if (rand(state) < 0.45) memory.strafe *= -1;
   }
 
   const goal = memory.target || { x: foe.x * 0.35 + Math.cos(state.time * 0.6 + selfIndex) * 7 * memory.strafe,
@@ -722,7 +758,7 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
   const predZ = foe.z + fdir.z * foeHull.speed * leadTime * 0.55;
   const targetAngle = angleTo(predX - me.x, predZ - me.z);
   memory.desiredAngle = wrapAngle(memory.desiredAngle + wrapAngle(targetAngle - memory.desiredAngle) * clamp(cfg.reaction * 3, 0.08, 0.6));
-  const aimTarget = wrapAngle(memory.desiredAngle + (Math.random() - 0.5) * cfg.aimJitter);
+  const aimTarget = wrapAngle(memory.desiredAngle + (rand(state) - 0.5) * cfg.aimJitter);
   // Keyboard-style turret traverse (no mouse aim in the sim anymore)
   inp.turretDelta = clamp(wrapAngle(aimTarget - me.turretAngle) * 3.5, -1, 1);
 
@@ -734,6 +770,23 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
     inp.fire = true;
     const cycle = (turret.warmupTime || 0.6) + (turret.reloadTime || 5);
     memory.nextShotTick = state.tick + Math.round((cycle + 0.4) * 60);
+  }
+  // Anti-stuck: wall hits now stop the hull, so a bot nose-first against an
+  // obstacle must back out and turn away instead of grinding forever.
+  if (memory.unstuckT > 0) {
+    memory.unstuckT -= DT;
+    inp.move = -0.85;
+    inp.turn = memory.stuckDir || 1;
+    inp.fire = false;
+  } else if (Math.abs(me.speedCur || 0) < 0.4 && Math.abs(inp.move) > 0.3) {
+    memory.stuckT = (memory.stuckT || 0) + DT;
+    if (memory.stuckT > 1.1) {
+      memory.stuckT = 0;
+      memory.unstuckT = 0.9;
+      memory.stuckDir = rand(state) < 0.5 ? -1 : 1;
+    }
+  } else {
+    memory.stuckT = 0;
   }
   return inp;
 }
