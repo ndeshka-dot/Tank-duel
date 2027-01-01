@@ -253,6 +253,17 @@ export function resolveTankCollisions(state, tank) {
       tank.trackR *= k;
       yawNow = (tank.trackL - tank.trackR) / (2 * TRACK_D);
     }
+    // The wall must not swing the hull AGAINST the driver's commanded turn:
+    // if contact-induced yaw opposes the command (e.g. steering away from a
+    // wall the nose leans on), the hull instead settles along the wall —
+    // yaw follows the command at quarter rate against the rubbing
+    // resistance, and the push-out keeps the flank sliding along the wall.
+    if (stalled && tank.cmdYaw && Math.sign(yawNow) !== Math.sign(tank.cmdYaw)) {
+      yawNow = tank.cmdYaw * 0.25;
+      const sMid = (tank.trackL + tank.trackR) / 2;
+      tank.trackL = sMid + yawNow * TRACK_D;
+      tank.trackR = sMid - yawNow * TRACK_D;
+    }
     tank.turnCur = yawNow;
     tank.speedCur = (tank.trackL + tank.trackR) / 2;
   };
@@ -661,6 +672,7 @@ function updateTank(state, tank, input, dt) {
   tank.trackL = s + q; tank.trackR = s - q;
   tank.speedCur = s;
   tank.turnCur = q / TRACK_D;
+  tank.cmdYaw = diffTarget / TRACK_D; // driver-commanded yaw this tick
   const prevHullAngle = tank.hullAngle;
   tank.hullAngle = wrapAngle(tank.hullAngle + tank.turnCur * dt);
   const hullDelta = wrapAngle(tank.hullAngle - prevHullAngle);
