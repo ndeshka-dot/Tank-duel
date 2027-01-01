@@ -189,7 +189,15 @@ function wrapDiff(a) {
   run(s, 180, () => [emptyInput(), emptyInput()]);
   stepMatch(s, [{ ...emptyInput(), jump: true }, emptyInput()], DT);
   run(s, 18, () => [emptyInput(), emptyInput()]);
+  assert.equal(s.tanks[0].y, 0, 'jump without the cheat should do nothing');
+  s.cheats = { jump: true };
+  stepMatch(s, [{ ...emptyInput(), jump: true }, emptyInput()], DT);
+  run(s, 18, () => [emptyInput(), emptyInput()]);
   assert.ok(s.tanks[0].y > 0.4, 'tank should be airborne mid-jump, y=' + s.tanks[0].y);
+  // Air spam: pressing J again mid-air resets vy — still airborne later
+  stepMatch(s, [{ ...emptyInput(), jump: true }, emptyInput()], DT);
+  run(s, 18, () => [emptyInput(), emptyInput()]);
+  assert.ok(s.tanks[0].y > 0.4, 'air-spammed jump should keep the tank up, y=' + s.tanks[0].y);
   run(s, 60, () => [emptyInput(), emptyInput()]);
   assert.equal(s.tanks[0].y, 0, 'tank should land back on the ground');
 }
