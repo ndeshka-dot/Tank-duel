@@ -216,10 +216,14 @@ export function resolveTankCollisions(state, tank) {
   const hull = HULLS[tank.loadout?.hull];
   const halfW = hull?.halfW ?? r * 0.9, halfL = hull?.halfL ?? r;
   const f = dirFromAngle(tank.hullAngle);
-  // A wall hit stops the hull: kill forward speed when it drives into the surface.
+  // Wall contact: a near-head-on hit (forward within ~30 deg of the wall
+  // normal) stops the hull dead. At a shallower angle the hull keeps its
+  // speed and slides along the wall (push-out cancels the penetration), so
+  // leaning on the wall with the side still creeps and settles parallel
+  // instead of freezing nose-in.
   const stopInto = (nx, nz) => {
     const d = f.x * nx + f.z * nz;
-    if ((tank.speedCur || 0) * d < 0 && Math.abs(d) > 0.2) tank.speedCur = 0;
+    if ((tank.speedCur || 0) * d < 0 && Math.abs(d) > 0.85) tank.speedCur = 0;
   };
   for (const ob of ARENA.obstacles) {
     const hit = obbVsAabb(tank.x, tank.z, tank.hullAngle, halfW, halfL, ob);
