@@ -13,6 +13,53 @@ const world = new World3D($('game'));
 
 const OVERLAYS = ['menu', 'garage', 'online', 'match-over'];
 let mode = 'menu'; // menu | bot | local2p | online
+
+// --- Cheat menu (type HESOYAM in-game to open). Local bot/2P modes only:
+// the online server is authoritative and ignores these flags. ---
+const cheats = {
+  pierceWalls: false, // прострел стен
+  autoAim: false,     // автоаим: башня сама целится во врага
+  autoShot: false,    // автошот: огонь по готовности и прицеливании
+  botStop: false,     // бот стоп: вражеский бот замер
+  god: false,         // бессмертие игрока 1
+  instantReload: false, // мгновенная перезарядка игрока 1
+};
+let cheatBuf = '';
+function toggleCheatPanel() {
+  const panel = document.getElementById('cheat-panel');
+  if (!panel) return;
+  panel.classList.toggle('hidden');
+  const online = mode === 'online';
+  panel.classList.toggle('online', online);
+  panel.querySelectorAll('input[data-cheat]').forEach(inp => {
+    inp.disabled = online;
+    inp.checked = !!cheats[inp.dataset.cheat];
+  });
+  audio.ensure(); audio.click();
+}
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (e.key === 'Escape') {
+    const panel = document.getElementById('cheat-panel');
+    if (panel) panel.classList.add('hidden');
+    return;
+  }
+  if (e.code && e.code.startsWith('Key')) {
+    cheatBuf = (cheatBuf + e.code.slice(3).toLowerCase()).slice(-7);
+    if (cheatBuf.endsWith('hesoyam')) { toggleCheatPanel(); cheatBuf = ''; }
+  }
+});
+document.querySelectorAll('#cheat-panel input[data-cheat]').forEach(inp => {
+  inp.addEventListener('change', () => {
+    cheats[inp.dataset.cheat] = inp.checked;
+    audio.ensure(); audio.click();
+  });
+});
+document.getElementById('cheat-close')?.addEventListener('click', () => {
+  document.getElementById('cheat-panel').classList.add('hidden');
+  audio.click();
+});
 let screen = 'menu';
 let loadout = loadSavedLoadout();
 let state = null;
@@ -684,6 +731,7 @@ function frame(now) {
   let ownIndex = 0;
 
   if (mode === 'bot' || mode === 'local2p') {
+    state.cheats = cheats;
     acc += dt;
     let steps = 0;
     while (acc >= DT && steps < 6) {

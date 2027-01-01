@@ -137,6 +137,7 @@ export function createMatch({ loadouts = [DEFAULT_LOADOUT, DEFAULT_LOADOUT], nam
     nextShellId: 0,
     nextPickupId: 0,
     events: [],
+    cheats: {}, // local cheat flags (HESOYAM panel); empty on the server
     rng: (seed >>> 0) || 1,
   };
   return state;
@@ -424,7 +425,9 @@ function fireRailgunBeam(state, tank, turret, power) {
   const muzzle = 1.7 + tank.radius * 0.42;
   const ox = tank.x + dir.x * muzzle;
   const oz = tank.z + dir.z * muzzle;
-  const tWall = rayNearestBlock(ox, oz, dir.x, dir.z, turret.range || 70);
+  const tWall = state.cheats?.pierceWalls
+    ? (turret.range || 70) // cheat: прострел стен — beam ignores obstacles
+    : rayNearestBlock(ox, oz, dir.x, dir.z, turret.range || 70);
   const foe = state.tanks[1 - tank.index];
   let hitTank = -1;
   let len = tWall; // piercing: the beam travels on to the wall/obstacle
@@ -535,6 +538,7 @@ function updateRailgun(state, tank, inp, dt) {
 
 function applyDamage(state, tank, amount, attacker) {
   if (!tank.alive) return;
+  if (state.cheats?.god && tank.index === 0) return; // cheat: бессмертие (игрок 1)
   tank.hp = Math.max(0, tank.hp - amount);
   tank.hitFlash = 0.18;
   emit(state, { type: 'hit', tank: tank.index, x: tank.x, z: tank.z, damage: amount, hp: tank.hp });
@@ -670,6 +674,20 @@ function updateTank(state, tank, input, dt) {
   const turret = TURRETS[tank.loadout.turret];
   if (!tank.alive) return;
   const inp = input || emptyInput();
+  const ch = state.cheats || {};
+  // Cheats (local modes only, player 1): автоаим / автошот.
+  if (tank.index === 0 && (ch.autoAim || ch.autoShot)) {
+    const foe = state.tanks[1 - tank.index];
+    if (foe && foe.alive) {
+      const desired = angleTo(foe.x - tank.x, foe.z - tank.z);
+      const aimErr = wrapAngle(desired - tank.turretAngle);
+      if (ch.autoAim) inp.turretDelta = clamp(aimErr * 3.5, -1, 1);
+      if (ch.autoShot) {
+        const los = ch.pierceWalls || hasLineOfSight(tank.x, tank.z, foe.x, foe.z);
+        inp.fire = !!(tank.gunState === 'ready' && Math.abs(aimErr) < 0.12 && los);
+      }
+    }
+  }
 
   // Tracked differential drive: the tank rides on TWO tracks, each with its
   // own speed. Center speed = average of the tracks, yaw rate = difference
@@ -716,6 +734,9 @@ function updateTank(state, tank, input, dt) {
     + clamp(inp.turretDelta || 0, -1, 1) * 2.0 * dt);
 
   tank.fireCd = Math.max(0, tank.fireCd - dt);
+  if (ch.instantReload && tank.index === 0 && tank.gunState === 'reload') {
+    tank.gunState = 'ready'; tank.wp = tank.maxWp; // cheat: мгновенная перезарядка
+  }
   tank.recoil = Math.max(0, tank.recoil - dt * 2.4);
   tank.hitFlash = Math.max(0, tank.hitFlash - dt);
   resolveTankCollisions(state, tank);
@@ -825,6 +846,7 @@ const BOT_LEVELS = {
 };
 
 export function computeBotInput(state, selfIndex, difficulty = 'officer', memory = {}) {
+  if (selfIndex === 1 && state.cheats?.botStop) return emptyInput(); // cheat: бот стоп
   const cfg = BOT_LEVELS[difficulty] || BOT_LEVELS.officer;
   const me = state.tanks[selfIndex], foe = state.tanks[1 - selfIndex];
   const inp = emptyInput();

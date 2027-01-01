@@ -69,7 +69,7 @@
 
   <!-- ============ MAIN MENU ============ -->
   <div id="menu" class="overlay">
-    <div id="version-tag">v3.2</div>
+    <div id="version-tag">v3.3</div>
     <div class="menu-wrap">
       <div class="logo-block">
         <div class="logo-sash">PVP · 1 НА 1 · 3D</div>
@@ -171,6 +171,18 @@
       <div id="online-status" class="online-status">Подключение к серверу…</div>
       <div class="btn-row"><button id="online-back" class="btn">НАЗАД</button></div>
     </div>
+  </div>
+
+  <div id="cheat-panel" class="hidden">
+    <div class="cheat-title"><span>CHEAT MENU</span><span class="cheat-code">HESOYAM</span></div>
+    <label><input type="checkbox" data-cheat="pierceWalls"> Прострел стен</label>
+    <label><input type="checkbox" data-cheat="autoAim"> Автоаим — башня сама целится</label>
+    <label><input type="checkbox" data-cheat="autoShot"> Автошот — огонь по готовности</label>
+    <label><input type="checkbox" data-cheat="botStop"> Бот стоп — враг замер</label>
+    <label><input type="checkbox" data-cheat="god"> Бессмертие (игрок 1)</label>
+    <label><input type="checkbox" data-cheat="instantReload"> Мгновенная перезарядка</label>
+    <div class="cheat-note">Работает в режимах «бот» и «вдвоём локально». В онлайне сервер честный — функции отключены.</div>
+    <button id="cheat-close" class="btn">ЗАКРЫТЬ (Esc)</button>
   </div>
 
   <script type="module" src="./main.js"></script>
