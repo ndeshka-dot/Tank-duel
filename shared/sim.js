@@ -111,6 +111,7 @@ function makeTank(index, loadout, name) {
     speedCur: 0,
     turnCur: 0,
     y: 0, vy: 0, prevJump: false, // vertical hop (J)
+    pitch: 0, roll: 0, tipping: false, tipPitchTarget: 0, tipRollTarget: 0, tipBoxI: -1,
     trackL: 0, trackR: 0, // individual track speeds (differential drive)
     nitro: 0, // seconds of nitro (pickup) left: +30% speed, +0.5 accel
     alive: true,
@@ -171,6 +172,7 @@ export function resetRound(state) {
     t.warmupLeft = 0; t.warmupDur = 0; t.warmupPower = false; t.warmup01 = 0; t.reloadDur = turretReloadOf(t);
     t.speedCur = 0; t.turnCur = 0; t.trackL = 0; t.trackR = 0; t.nitro = 0;
     t.y = 0; t.vy = 0; t.prevJump = false;
+    t.pitch = 0; t.roll = 0; t.tipping = false; t.tipPitchTarget = 0; t.tipRollTarget = 0; t.tipBoxI = -1;
     t.alive = true; t.recoil = 0; t.hitFlash = 0;
   }
 }
@@ -296,7 +298,8 @@ export function resolveTankCollisions(state, tank) {
     }
     return out;
   };
-  for (const ob of ARENA.obstacles) {
+  for (let obI = 0; obI < ARENA.obstacles.length; obI++) {
+    const ob = ARENA.obstacles[obI];
     const hit = obbVsAabb(tank.x, tank.z, tank.hullAngle, halfW, halfL, ob);
     if (hit) {
       // Height matters: at/above the obstacle top a falling tank LANDS on
@@ -311,11 +314,28 @@ export function resolveTankCollisions(state, tank) {
       if (overBox && ty >= ob.h - 0.45) {
         if (tvy <= 0) {
           if (tvy < -2) emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
-          tank.y = ob.h; tank.vy = 0;
+          tank.y = ob.h; tank.vy = 0; tank.tipping = false;
         }
         continue;
       }
       if (ty >= ob.h - 0.45 && tvy > 0) continue; // rising past the edge
+      // Half-off the edge at box-top level: TIP over the edge (pitch/roll
+      // toward the overhang side) and sink slowly, instead of losing
+      // support instantly and teleport-dropping to the ground.
+      const wasTippingThis = tank.tipping && tank.tipBoxI === obI;
+      if (tvy <= 0 && ty <= ob.h + 0.05 && (ty >= ob.h - 0.45 || wasTippingThis)) {
+        const ex = Math.max(0, Math.abs(tank.x - ob.x) - ob.w / 2);
+        const ez = Math.max(0, Math.abs(tank.z - ob.z) - ob.d / 2);
+        const exit = ex >= ez
+          ? { x: Math.sign(tank.x - ob.x) || 1, z: 0, over: ex }
+          : { x: 0, z: Math.sign(tank.z - ob.z) || 1, over: ez };
+        const amt = Math.min(1, exit.over / 0.9) * 0.55;
+        tank.tipPitchTarget = (exit.x * f.x + exit.z * f.z) * amt;
+        tank.tipRollTarget = -(exit.x * rv.x + exit.z * rv.z) * amt;
+        tank.tipping = true;
+        tank.tipBoxI = obI;
+        continue;
+      }
       // Which tracks are blocked? The ones whose hull corners penetrate the
       // obstacle. One corner in = that track stalls and the other pivots
       // the hull flat against the wall; both front corners in = full stop.
@@ -352,6 +372,14 @@ export function resolveTankCollisions(state, tank) {
       }
       tank.x += hit.nx * hit.pen; tank.z += hit.nz * hit.pen;
       applyContact(hit.nx, hit.nz, side, wnx, wnz);
+    }
+  }
+  // Tipping ends when the hull footprint leaves the box entirely (free
+  // fall with the current pitch, which settles on the ground).
+  if (tank.tipping) {
+    const tipOb = ARENA.obstacles[tank.tipBoxI];
+    if (!tipOb || !obbVsAabb(tank.x, tank.z, tank.hullAngle, halfW, halfL, tipOb)) {
+      tank.tipping = false;
     }
   }
   const ex = Math.abs(f.x) * halfL + Math.abs(rv.x) * halfW;
@@ -731,14 +759,32 @@ function updateTank(state, tank, input, dt) {
   tank.prevJump = !!inp.jump;
   // Cheat-only jump: with the cheat on, J re-triggers mid-air (vy resets),
   // so it can be spammed to fly. Without it J does nothing.
-  if (jumpPressed && state.cheats?.jump) tank.vy = 7.5;
+  if (jumpPressed && state.cheats?.jump) { tank.vy = 7.5; tank.tipping = false; }
   if ((tank.y || 0) > 0 || (tank.vy || 0) > 0) {
-    tank.vy = (tank.vy || 0) - 22 * dt;
-    tank.y = (tank.y || 0) + tank.vy * dt;
-    if (tank.y <= 0) {
-      tank.y = 0; tank.vy = 0;
-      emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
+    if (tank.tipping) {
+      // Tipping over the box edge: rotate around the edge while sinking
+      // slowly — no teleport-drop when the center passes the edge.
+      tank.pitch = (tank.pitch || 0) + clamp((tank.tipPitchTarget || 0) - (tank.pitch || 0), -2.2 * dt, 2.2 * dt);
+      tank.roll = (tank.roll || 0) + clamp((tank.tipRollTarget || 0) - (tank.roll || 0), -2.2 * dt, 2.2 * dt);
+      tank.vy = -1.1;
+      tank.y = (tank.y || 0) + tank.vy * dt;
+      if (tank.y <= 0) {
+        tank.y = 0; tank.vy = 0; tank.tipping = false;
+        emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
+      }
+    } else {
+      tank.pitch = (tank.pitch || 0) + clamp(-(tank.pitch || 0), -3 * dt, 3 * dt);
+      tank.roll = (tank.roll || 0) + clamp(-(tank.roll || 0), -3 * dt, 3 * dt);
+      tank.vy = (tank.vy || 0) - 22 * dt;
+      tank.y = (tank.y || 0) + tank.vy * dt;
+      if (tank.y <= 0) {
+        tank.y = 0; tank.vy = 0;
+        emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
+      }
     }
+  } else {
+    tank.pitch = (tank.pitch || 0) + clamp(-(tank.pitch || 0), -6 * dt, 6 * dt);
+    tank.roll = (tank.roll || 0) + clamp(-(tank.roll || 0), -6 * dt, 6 * dt);
   }
 
   // Tracked differential drive: the tank rides on TWO tracks, each with its
@@ -872,6 +918,7 @@ export function snapshot(state) {
     tanks: state.tanks.map(t => ({
       index: t.index, name: t.name, loadout: t.loadout,
       x: +t.x.toFixed(3), z: +t.z.toFixed(3), y: +(t.y || 0).toFixed(3), vy: +(t.vy || 0).toFixed(3),
+      pitch: +(t.pitch || 0).toFixed(3), roll: +(t.roll || 0).toFixed(3),
       hullAngle: +t.hullAngle.toFixed(4), turretAngle: +t.turretAngle.toFixed(4),
       hp: Math.round(t.hp), maxHp: t.maxHp,
       wp: Math.round(t.wp), maxWp: t.maxWp,

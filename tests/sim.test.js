@@ -223,6 +223,19 @@ function wrapDiff(a) {
   run(s2, 60, () => [emptyInput(), emptyInput()]);
   assert.ok(a.y >= 1.5, 'tank should land on top of the foe, y=' + a.y);
 }
+// 12. Half-off a crate edge: the tank TIPS over gradually, no teleport drop
+{
+  const s = createMatch({ seed: 43 });
+  run(s, 180, () => [emptyInput(), emptyInput()]);
+  const t = s.tanks[0];
+  t.x = 3.2; t.z = 9.5; t.y = 1.8; t.vy = 0; t.hullAngle = Math.PI / 2; t.turretAngle = Math.PI / 2;
+  run(s, 30, () => [emptyInput(), emptyInput()]);
+  assert.ok(t.y < 1.8 && t.y > 0.9, 'tank should be sinking gradually off the edge, y=' + t.y);
+  assert.ok(Math.abs(t.pitch) > 0.15, 'tank should be tipping over the edge, pitch=' + t.pitch);
+  run(s, 240, () => [emptyInput(), emptyInput()]);
+  assert.equal(t.y, 0, 'tank should end on the ground');
+  assert.ok(Math.abs(t.pitch) < 0.05, 'pitch should settle on the ground, pitch=' + t.pitch);
+}
 console.log('All simulation tests passed.');
 
 // 9. Railgun recoil kicks the hull backwards; nitro boosts top speed x1.3
