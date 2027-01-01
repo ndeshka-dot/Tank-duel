@@ -627,13 +627,14 @@ function buildOnlineView() {
   const tanks = s.tanks.map((t, i) => {
     if (i === net.side && net.pred) {
       const c = net.corr || { x: 0, z: 0, hull: 0, turret: 0 };
-      return { ...t, x: net.pred.x + c.x, z: net.pred.z + c.z, y: net.pred.y || 0,
+      return { ...t, x: net.pred.x + c.x, z: net.pred.z + c.z, y: net.pred.y || 0, pitch: net.pred.pitch || 0, roll: net.pred.roll || 0,
         hullAngle: wrapAngle(net.pred.hullAngle + c.hull),
         turretAngle: wrapAngle(net.pred.turretAngle + c.turret),
         wp: net.pred.wp, speedCur: net.pred.speedCur || 0, speedHint: Math.abs(currentInput.move) > 0 };
     }
     const at = a.s.tanks[i] || t, bt = b.s.tanks[i] || t;
     return { ...t, x: lerp(at.x, bt.x), z: lerp(at.z, bt.z), y: lerp(at.y || 0, bt.y || 0),
+      pitch: lerp(at.pitch || 0, bt.pitch || 0), roll: lerp(at.roll || 0, bt.roll || 0),
       hullAngle: lerpAng(at.hullAngle, bt.hullAngle), turretAngle: lerpAng(at.turretAngle, bt.turretAngle),
       speedHint: false };
   });
