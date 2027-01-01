@@ -278,27 +278,9 @@ class TankModel {
     });
     body.add(hullGroup);
 
-    // Animated track boxes embedded low in both hull sides, below the side
-    // fuel drums: the tread texture scrolls on them without covering the
-    // drums or floating beside the model like flat strips did.
-    {
-      const hs = hullTpl.size;
-      const trackLen = Math.min(2.2, hs.z * 0.72);
-      const trackH = Math.min(0.26, hs.y * 0.28);
-      const trackW = 0.2;
-      for (const side of [1, -1]) {
-        const tex = makeTreadTexture();
-        const mat = new THREE.MeshStandardMaterial({
-          map: tex, roughness: 0.95, metalness: 0.08,
-        });
-        const box = new THREE.Mesh(new THREE.BoxGeometry(trackW, trackH, trackLen), mat);
-        box.position.set(side * (hs.x / 2 - trackW / 2 + 0.01), trackH / 2 + 0.015, -hs.z * 0.02);
-        box.castShadow = true;
-        box.receiveShadow = true;
-        body.add(box);
-        if (side > 0) this.trackTexR = tex; else this.trackTexL = tex;
-      }
-    }
+    // NOTE: no overlay tread boxes — the archive hull texture already has
+    // proper tracks painted on the track line; overlay geometry kept ending
+    // up beside the hull / over the fuel drums, so it is gone for good.
 
     // Turret pivot sits on the hull "mount" marker from the archive model.
     const pivot = new THREE.Group();
