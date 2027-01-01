@@ -232,50 +232,79 @@ export function resolveTankCollisions(state, tank) {
       tank.trackL = s0 + q0; tank.trackR = s0 - q0;
     }
   };
-  const applyContact = (cx, cz, nx, nz) => {
+  // side: -1 = left track only, 0 = both tracks, 1 = right track only.
+  const applyContact = (nx, nz, side) => {
     ensureTracks();
-    const relx = cx - tank.x, relz = cz - tank.z;
-    const lat = relx * rv.x + relz * rv.z;
     const dFwd = f.x * nx + f.z * nz;
-    const dLat = rv.x * nx + rv.z * nz;
-    if (Math.abs(dLat) > Math.abs(dFwd)) {
-      // Side contact: stall only the track on the contact side.
-      if (lat >= 0) { if (tank.trackR * dFwd < 0) tank.trackR = 0; }
-      else if (tank.trackL * dFwd < 0) tank.trackL = 0;
-    } else {
-      // Frontal contact: stall whichever tracks drive into the wall.
-      if (tank.trackL * dFwd < 0) tank.trackL = 0;
-      if (tank.trackR * dFwd < 0) tank.trackR = 0;
+    if (side <= 0 && tank.trackL * dFwd < 0) tank.trackL = 0;
+    if (side >= 0 && tank.trackR * dFwd < 0) tank.trackR = 0;
+    // Re-derive center speed / yaw rate, capping yaw at the hull's turning
+    // speed: the excess differential is scrubbed away at the blocked track
+    // instead of spinning the hull unrealistically fast around the corner.
+    const sMid = (tank.trackL + tank.trackR) / 2;
+    const maxTurn = hull?.turn ?? 2;
+    const yaw = clamp((tank.trackL - tank.trackR) / (2 * TRACK_D), -maxTurn, maxTurn);
+    tank.turnCur = yaw;
+    tank.speedCur = sMid;
+    tank.trackL = sMid + yaw * TRACK_D;
+    tank.trackR = sMid - yaw * TRACK_D;
+  };
+  const hullCorners = (cx, cz) => {
+    const out = [];
+    for (const sf of [-1, 1]) for (const sr of [-1, 1]) {
+      out.push({
+        lat: sr * halfW,
+        x: cx + f.x * halfL * sf + rv.x * halfW * sr,
+        z: cz + f.z * halfL * sf + rv.z * halfW * sr,
+      });
     }
-    tank.speedCur = (tank.trackL + tank.trackR) / 2;
-    tank.turnCur = (tank.trackL - tank.trackR) / (2 * TRACK_D);
+    return out;
   };
   for (const ob of ARENA.obstacles) {
     const hit = obbVsAabb(tank.x, tank.z, tank.hullAngle, halfW, halfL, ob);
     if (hit) {
+      // Which tracks are blocked? The ones whose hull corners penetrate the
+      // obstacle. One corner in = that track stalls and the other pivots
+      // the hull flat against the wall; both front corners in = full stop.
+      let side = 0, blockL = false, blockR = false, anyCorner = false;
+      for (const c of hullCorners(tank.x, tank.z)) {
+        if (Math.abs(c.x - ob.x) < ob.w / 2 && Math.abs(c.z - ob.z) < ob.d / 2) {
+          anyCorner = true;
+          if (c.lat < 0) blockL = true; else blockR = true;
+        }
+      }
+      if (!anyCorner) {
+        // Edge crossing without a corner inside: fall back to the closest
+        // point on the rect relative to the hull's lateral axis.
+        const px = clamp(tank.x, ob.x - ob.w / 2, ob.x + ob.w / 2);
+        const pz = clamp(tank.z, ob.z - ob.d / 2, ob.z + ob.d / 2);
+        const lat = (px - tank.x) * rv.x + (pz - tank.z) * rv.z;
+        side = Math.abs(lat) > 0.45 ? Math.sign(lat) : 0;
+      } else {
+        side = (blockL && blockR) ? 0 : (blockR ? 1 : -1);
+      }
       tank.x += hit.nx * hit.pen; tank.z += hit.nz * hit.pen;
-      const cxp = clamp(tank.x, ob.x - ob.w / 2, ob.x + ob.w / 2);
-      const czp = clamp(tank.z, ob.z - ob.d / 2, ob.z + ob.d / 2);
-      applyContact(cxp, czp, hit.nx, hit.nz);
+      applyContact(hit.nx, hit.nz, side);
     }
   }
   const ex = Math.abs(f.x) * halfL + Math.abs(rv.x) * halfW;
   const ez = Math.abs(f.z) * halfL + Math.abs(rv.z) * halfW;
   const limX = ARENA.halfW - ex - 0.55, limZ = ARENA.halfD - ez - 0.55;
-  const cornerToward = (sx, sz) => {
-    let bestC = null, bestScore = -Infinity;
-    for (const sf of [-1, 1]) for (const sr of [-1, 1]) {
-      const cx = tank.x + f.x * halfL * sf + rv.x * halfW * sr;
-      const cz = tank.z + f.z * halfL * sf + rv.z * halfW * sr;
-      const score = cx * sx + cz * sz;
-      if (score > bestScore) { bestScore = score; bestC = { x: cx, z: cz }; }
-    }
-    return bestC;
+  const corners = hullCorners(tank.x, tank.z);
+  const hitXp = tank.x > limX, hitXm = tank.x < -limX;
+  const hitZp = tank.z > limZ, hitZm = tank.z < -limZ;
+  tank.x = clamp(tank.x, -limX, limX);
+  tank.z = clamp(tank.z, -limZ, limZ);
+  const wallX = ARENA.halfW - 0.55, wallZ = ARENA.halfD - 0.55;
+  const boundSide = (test, nx, nz) => {
+    let blockL = false, blockR = false, any = false;
+    for (const c of corners) if (test(c)) { any = true; if (c.lat < 0) blockL = true; else blockR = true; }
+    if (any) applyContact(nx, nz, (blockL && blockR) ? 0 : (blockR ? 1 : -1));
   };
-  if (tank.x > limX) { tank.x = limX; const c = cornerToward(1, 0); applyContact(c.x, c.z, -1, 0); }
-  if (tank.x < -limX) { tank.x = -limX; const c = cornerToward(-1, 0); applyContact(c.x, c.z, 1, 0); }
-  if (tank.z > limZ) { tank.z = limZ; const c = cornerToward(0, 1); applyContact(c.x, c.z, 0, -1); }
-  if (tank.z < -limZ) { tank.z = -limZ; const c = cornerToward(0, -1); applyContact(c.x, c.z, 0, 1); }
+  if (hitXp) boundSide(c => c.x > wallX - 0.01, -1, 0);
+  if (hitXm) boundSide(c => c.x < -wallX + 0.01, 1, 0);
+  if (hitZp) boundSide(c => c.z > wallZ - 0.01, 0, -1);
+  if (hitZm) boundSide(c => c.z < -wallZ + 0.01, 0, 1);
   // Tank vs tank separation
   const other = state.tanks[1 - tank.index];
   if (other.alive) {
@@ -784,12 +813,26 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
   const goal = memory.target || { x: foe.x * 0.35 + Math.cos(state.time * 0.6 + selfIndex) * 7 * memory.strafe,
                                   z: foe.z * 0.35 + Math.sin(state.time * 0.6 + selfIndex) * 7 * memory.strafe };
   let gx = goal.x - me.x, gz = goal.z - me.z;
-  // Avoid obstacles by tangential steering
+  // Avoid obstacles by steering around their inflated rectangle: if the
+  // straight line to the goal crosses it, aim at the nearest point on its
+  // boundary (pushed slightly outward) and follow the perimeter around.
   for (const ob of ARENA.obstacles) {
-    const d = Math.hypot(me.x - ob.x, me.z - ob.z);
-    if (d < Math.max(ob.w, ob.d) / 2 + 2.6) {
-      gx += (me.x - ob.x) * 1.5;
-      gz += (me.z - ob.z) * 1.5;
+    const hw = ob.w / 2 + 2.3, hd = ob.d / 2 + 2.3;
+    let blocked = false;
+    for (let i = 1; i < 12 && !blocked; i++) {
+      const px = me.x + gx * i / 12, pz = me.z + gz * i / 12;
+      if (Math.abs(px - ob.x) < hw && Math.abs(pz - ob.z) < hd) blocked = true;
+    }
+    if (blocked) {
+      const bx = clamp(me.x, ob.x - hw, ob.x + hw);
+      const bz = clamp(me.z, ob.z - hd, ob.z + hd);
+      let ox = bx - ob.x, oz = bz - ob.z;
+      if (Math.abs(ox) < 0.01 && Math.abs(oz) < 0.01) { ox = 1; oz = 0; }
+      const ol = Math.hypot(ox, oz);
+      const wx = bx + ox / ol * 1.4 - me.x;
+      const wz = bz + oz / ol * 1.4 - me.z;
+      gx = wx; gz = wz;
+      break;
     }
   }
   // Keep inside arena
@@ -800,7 +843,10 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
   const hullDiff = wrapAngle(desiredHull - me.hullAngle);
   inp.turn = clamp(hullDiff * 2.2, -1, 1);
   const aligned = Math.abs(hullDiff) < 0.7;
-  inp.move = aligned ? (directDist < 5 && los ? -0.45 : 0.95) : 0.25;
+  // Big heading error: pivot in place (counter-rotating tracks) instead of
+  // creeping forward — creeping into a wall stalls both tracks and freezes
+  // the turn.
+  inp.move = aligned ? (directDist < 5 && los ? -0.45 : 0.95) : (Math.abs(hullDiff) > 0.9 ? 0 : 0.25);
 
   // Aim with lead prediction (hitscan railgun needs no lead)
   const turret = TURRETS[me.loadout.turret];
@@ -832,12 +878,12 @@ export function computeBotInput(state, selfIndex, difficulty = 'officer', memory
     inp.move = -0.85;
     inp.turn = memory.stuckDir || 1;
     inp.fire = false;
-  } else if (Math.abs(me.speedCur || 0) < 0.4 && Math.abs(inp.move) > 0.3) {
+  } else if (Math.abs(me.speedCur || 0) < 0.4 && Math.abs(inp.move) > 0.15) {
     memory.stuckT = (memory.stuckT || 0) + DT;
     if (memory.stuckT > 1.1) {
       memory.stuckT = 0;
       memory.unstuckT = 0.9;
-      memory.stuckDir = rand(state) < 0.5 ? -1 : 1;
+      memory.stuckDir = Math.sign(wrapAngle(desiredHull - me.hullAngle)) || (rand(state) < 0.5 ? -1 : 1);
     }
   } else {
     memory.stuckT = 0;
