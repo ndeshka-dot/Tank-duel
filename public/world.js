@@ -295,7 +295,8 @@ async function prepareModelTemplate(dir, mainName, helperNames, targetLength, pi
 }
 
 class TankModel {
-  constructor(index, loadout, glowTex, templates = null) {
+  constructor(index, loadout, glowTex, templates = null, worldRef = null) {
+    this.worldRef = worldRef;
     this.index = index;
     this.loadout = loadout;
     this.root = new THREE.Group();
@@ -500,22 +501,12 @@ class TankModel {
   }
 
   updatePlate(tank) {
-    // Own tank: compact classic-Tanki-style HP + charge bars centered on
-    // the turret, just above its roof, no nickname. Enemy: nickname only.
-    // Local 2P: both get bars. The plate is reparented to the turret pivot
-    // for own tanks so it tracks the turret mount point exactly (the hull
-    // center projects off to the side of the turret on screen).
-    const wantParent = (this.isOwn && this.turretPivot) ? this.turretPivot : this.root;
-    if (this.nameplate.parent !== wantParent) {
-      wantParent.add(this.nameplate);
-      if (this.isOwn) {
-        this.nameplate.position.set(0, 0.84, 0); // just above the turret roof
-        this.nameplate.scale.set(1.5, 0.42, 1);  // bars end up ~turret width
-      } else {
-        this.nameplate.position.set(0, 2.45, 0);
-        this.nameplate.scale.set(2.7, 0.76, 1);
-      }
-    }
+    // Own tank: screen-space (camera-attached) HP + charge bars, no
+    // nickname — the DOM fills are updated here, position projected in
+    // updateScreenPlates(). Enemy: nickname sprite only. Local 2P: both
+    // tanks get screen bars.
+    this.nameplate.position.set(0, 2.45, 0);
+    this.nameplate.scale.set(2.7, 0.76, 1);
     const key = `${tank.name}|${Math.round(tank.hp)}|${Math.round(tank.wp)}|${tank.alive}|${this.isOwn ? 1 : 0}`;
     if (key === this.lastPlate) return;
     this.lastPlate = key;
@@ -531,22 +522,15 @@ class TankModel {
       g.fillStyle = '#ffffff';
       g.fillText(nm, 128, 36);
     } else {
-      const bar = (x, y, w, h, frac, fill, bg) => {
-        g.fillStyle = 'rgba(10,8,6,0.55)';
-        g.fillRect(x - 2, y - 2, w + 4, h + 4);
-        g.fillStyle = bg;
-        g.fillRect(x, y, w, h);
-        g.fillStyle = fill;
-        g.fillRect(x, y, w * clamp(frac, 0, 1), h);
-        g.strokeStyle = 'rgba(12,10,8,0.9)';
-        g.lineWidth = 1;
-        g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-      };
+      // Own tank: drive the screen-space DOM bars (positioned per-frame by
+      // updateScreenPlates). The nameplate sprite stays hidden for own.
       const hpFrac = clamp(tank.hp / tank.maxHp, 0, 1);
-      // Identical thin bars like the classic screenshots: same width AND
-      // height, compact block centered in the canvas.
-      bar(33, 24, 190, 10, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#5fce3a', '#143d0a');
-      bar(33, 40, 190, 10, clamp(tank.wp / tank.maxWp, 0, 1), '#ffa028', '#4d2c05');
+      const bars = this.worldRef && this.worldRef.screenBars[this.index];
+      if (bars) {
+        bars.hp.style.width = (hpFrac * 100).toFixed(1) + '%';
+        bars.hp.style.background = hpFrac < 0.3 ? '#ff5a3c' : '';
+        bars.wp.style.width = (clamp(tank.wp / tank.maxWp, 0, 1) * 100).toFixed(1) + '%';
+      }
     }
     this.plateTex.needsUpdate = true;
   }
@@ -559,7 +543,7 @@ class TankModel {
     this.bodyMat.emissive.setHex(hitFlash > 0 ? 0x883322 : 0x000000);
     this.bodyMat.emissiveIntensity = hitFlash > 0 ? 0.8 : 0;
     this.body.visible = true;
-    this.nameplate.visible = alive;
+    this.nameplate.visible = alive && !this.isOwn;
     if (!alive) {
       this.turretPivot.rotation.z = 0.18;
     } else {
@@ -587,6 +571,22 @@ export class World3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
+
+    // Screen-space HP/charge bars: DOM elements projected from the turret
+    // every frame — always upright and fixed-size relative to the CAMERA,
+    // not parented to the tank. Rounded bars like classic Tanki HUD.
+    this.plateOverlay = document.createElement('div');
+    this.plateOverlay.className = 'plate-overlay';
+    this.screenBars = [0, 1].map(() => {
+      const el = document.createElement('div');
+      el.className = 'hpbars';
+      el.innerHTML = '<div class="bar"><div class="fill hp"></div></div>'
+        + '<div class="bar"><div class="fill wp"></div></div>';
+      this.plateOverlay.appendChild(el);
+      return { el, hp: el.querySelector('.fill.hp'), wp: el.querySelector('.fill.wp') };
+    });
+    container.appendChild(this.plateOverlay);
+    this._plateV = new THREE.Vector3();
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xb9a37e);
@@ -849,7 +849,7 @@ export class World3D {
     this.currentLoadouts = loadouts.map(l => ({ hull: l?.hull, turret: l?.turret }));
     for (let i = 0; i < 2; i++) {
       if (this.tanks[i]) this.scene.remove(this.tanks[i].root);
-      this.tanks[i] = new TankModel(i, loadouts[i], this.glowTex, this.templates);
+      this.tanks[i] = new TankModel(i, loadouts[i], this.glowTex, this.templates, this);
       this.scene.add(this.tanks[i].root);
     }
     if (this.lastTanks) this.syncTanks(this.lastTanks, 0);
@@ -1235,7 +1235,31 @@ export class World3D {
     this.renderer.setSize(w, h);
   }
 
+  updateScreenPlates() {
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    if (!w || !h) return;
+    for (let i = 0; i < 2; i++) {
+      const bars = this.screenBars[i];
+      const m = this.tanks[i];
+      const t = this.lastTanks && this.lastTanks[i];
+      const show = !!(m && t && t.alive && m.isOwn && m.turretPivot);
+      if (!show) { bars.el.style.display = 'none'; continue; }
+      // Project a point just above the turret roof onto the screen; the DOM
+      // bars stay upright at a fixed pixel size (attached to the camera).
+      m.turretPivot.getWorldPosition(this._plateV);
+      this._plateV.y += 0.95;
+      this._plateV.project(this.camera);
+      if (this._plateV.z > 1 || this._plateV.z < -1) { bars.el.style.display = 'none'; continue; }
+      const x = (this._plateV.x * 0.5 + 0.5) * w;
+      const y = (-this._plateV.y * 0.5 + 0.5) * h;
+      bars.el.style.display = 'flex';
+      bars.el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) translate(-50%,-50%)';
+    }
+  }
+
   render() {
+    this.scene.updateMatrixWorld();
+    this.updateScreenPlates();
     this.renderer.render(this.scene, this.camera);
   }
 }
