@@ -627,7 +627,7 @@ function buildOnlineView() {
   const tanks = s.tanks.map((t, i) => {
     if (i === net.side && net.pred) {
       const c = net.corr || { x: 0, z: 0, hull: 0, turret: 0 };
-      return { ...t, x: net.pred.x + c.x, z: net.pred.z + c.z, y: net.pred.y || 0, pitch: net.pred.pitch || 0, roll: net.pred.roll || 0,
+      return { ...t, x: net.pred.x + c.x, z: net.pred.z + c.z, y: net.pred.y || 0, pitch: net.pred.pitch || 0, roll: net.pred.roll || 0, q: null,
         hullAngle: wrapAngle(net.pred.hullAngle + c.hull),
         turretAngle: wrapAngle(net.pred.turretAngle + c.turret),
         wp: net.pred.wp, speedCur: net.pred.speedCur || 0, speedHint: Math.abs(currentInput.move) > 0 };
@@ -635,6 +635,7 @@ function buildOnlineView() {
     const at = a.s.tanks[i] || t, bt = b.s.tanks[i] || t;
     return { ...t, x: lerp(at.x, bt.x), z: lerp(at.z, bt.z), y: lerp(at.y || 0, bt.y || 0),
       pitch: lerp(at.pitch || 0, bt.pitch || 0), roll: lerp(at.roll || 0, bt.roll || 0),
+      q: lerpQuat(at.q, bt.q, alpha),
       hullAngle: lerpAng(at.hullAngle, bt.hullAngle), turretAngle: lerpAng(at.turretAngle, bt.turretAngle),
       speedHint: false };
   });
@@ -718,6 +719,17 @@ $('join-code').addEventListener('input', e => {
 // ---------------------------------------------------------------------------
 // Main loop
 // ---------------------------------------------------------------------------
+function lerpQuat(a, b, t) {
+  if (!Array.isArray(a) || a.length !== 4) return Array.isArray(b) ? b : null;
+  if (!Array.isArray(b) || b.length !== 4) return a;
+  let bx = b[0], by = b[1], bz = b[2], bw = b[3];
+  if (a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw < 0) { bx = -bx; by = -by; bz = -bz; bw = -bw; }
+  const x = a[0] + (bx - a[0]) * t, y = a[1] + (by - a[1]) * t;
+  const z = a[2] + (bz - a[2]) * t, w = a[3] + (bw - a[3]) * t;
+  const n = Math.hypot(x, y, z, w) || 1;
+  return [x / n, y / n, z / n, w / n];
+}
+
 function buildLocalView(alpha) {
   const tanks = state.tanks.map((t, i) => {
     const p = prevLocalTanks && prevLocalTanks[i];
@@ -726,6 +738,9 @@ function buildLocalView(alpha) {
     if (Math.hypot(dx, dz) > 3 || Math.abs(wrapAngle(t.hullAngle - p.hullAngle)) > 1.2) return t; // teleport (round reset)
     return { ...t,
       x: p.x + dx * alpha, z: p.z + dz * alpha, y: (p.y || 0) + ((t.y || 0) - (p.y || 0)) * alpha,
+      pitch: (p.pitch || 0) + ((t.pitch || 0) - (p.pitch || 0)) * alpha,
+      roll: (p.roll || 0) + ((t.roll || 0) - (p.roll || 0)) * alpha,
+      q: lerpQuat(p.q, t.q, alpha),
       hullAngle: wrapAngle(p.hullAngle + wrapAngle(t.hullAngle - p.hullAngle) * alpha),
       turretAngle: wrapAngle(p.turretAngle + wrapAngle(t.turretAngle - p.turretAngle) * alpha),
     };
@@ -747,7 +762,7 @@ function frame(now) {
     acc += dt;
     let steps = 0;
     while (acc >= DT && steps < 6) {
-      prevLocalTanks = state.tanks.map(t => ({ x: t.x, z: t.z, y: t.y || 0, hullAngle: t.hullAngle, turretAngle: t.turretAngle }));
+      prevLocalTanks = state.tanks.map(t => ({ x: t.x, z: t.z, y: t.y || 0, pitch: t.pitch || 0, roll: t.roll || 0, q: t.q || null, hullAngle: t.hullAngle, turretAngle: t.turretAngle }));
       currentInput = readInput(0, state.tanks[0]);
       const inp1 = mode === 'bot'
         ? computeBotInput(state, 1, botDifficulty, botMemory)
@@ -761,7 +776,7 @@ function frame(now) {
     }
     if (acc > DT * 6) acc = 0; // long stall: drop the backlog, don't spiral
     if (!prevLocalTanks) {
-      prevLocalTanks = state.tanks.map(t => ({ x: t.x, z: t.z, y: t.y || 0, hullAngle: t.hullAngle, turretAngle: t.turretAngle }));
+      prevLocalTanks = state.tanks.map(t => ({ x: t.x, z: t.z, y: t.y || 0, pitch: t.pitch || 0, roll: t.roll || 0, q: t.q || null, hullAngle: t.hullAngle, turretAngle: t.turretAngle }));
     }
     view = buildLocalView(clamp(acc / DT, 0, 1));
     ownIndex = 0;

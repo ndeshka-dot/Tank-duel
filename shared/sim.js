@@ -1,6 +1,8 @@
 // Shared deterministic simulation for Mini Tanks Online 2009-style PvP duels.
 // Used verbatim by the authoritative Node server and by the browser (bot / local 2P / prediction).
 
+import { TankPhysics, HULL_HALF_HEIGHT } from './tankPhysics.js';
+
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const WIN_SCORE = 3; // best of 5
@@ -40,12 +42,12 @@ export const HULLS = {
   wasp: {
     id: 'wasp', name: 'Олд Васп M3', desc: 'Лёгкий и самый быстрый корпус',
     hp: 82, speed: 10.0, accel: 15, turn: 100 * DEG, turnAccel: 130 * DEG,
-    wpRegen: 18.5, radius: 0.98, halfW: 0.87, halfL: 1.52, mass: 0.85,
+    wpRegen: 18.5, radius: 0.98, halfW: 0.87, halfL: 1.52, mass: 7000,
   },
   hornet: {
     id: 'hornet', name: 'Олд Хорнет M3', desc: 'Прочнее Васпа, чуть медленнее',
     hp: 112, speed: 9.8, accel: 10, turn: 120 * DEG, turnAccel: 130 * DEG,
-    wpRegen: 16, radius: 1.12, halfW: 0.83, halfL: 1.52, mass: 1.05,
+    wpRegen: 16, radius: 1.12, halfW: 0.83, halfL: 1.52, mass: 15000,
   },
 };
 
@@ -64,6 +66,16 @@ export const TURRETS = {
 };
 
 export const DEFAULT_LOADOUT = { hull: 'wasp', turret: 'railgun' };
+
+const physicsByState = new WeakMap();
+function physicsFor(state) {
+  let phys = physicsByState.get(state);
+  if (!phys) {
+    phys = new TankPhysics(state, { hulls: HULLS, arena: ARENA, trackD: TRACK_D });
+    physicsByState.set(state, phys);
+  }
+  return phys;
+}
 
 const LEGACY_HULLS = { scout: 'wasp', medium: 'wasp', heavy: 'hornet' };
 
@@ -112,7 +124,8 @@ function makeTank(index, loadout, name) {
     turnCur: 0,
     y: 0, vy: 0, prevJump: false, // vertical hop (J)
     pitch: 0, roll: 0, tipping: false, tipPitchTarget: 0, tipRollTarget: 0, tipBoxI: -1,
-    trackL: 0, trackR: 0, // individual track speeds (differential drive)
+    trackL: 0, trackR: 0, // actual track speeds read back from the rigid body
+    _cmdL: 0, _cmdR: 0, _driveL: 0, _driveR: 0, _jumpQueued: false, _hullDelta: 0, q: null, vel: [0, 0, 0], angVel: [0, 0, 0],
     nitro: 0, // seconds of nitro (pickup) left: +30% speed, +0.5 accel
     alive: true,
     recoil: 0,
@@ -142,6 +155,7 @@ export function createMatch({ loadouts = [DEFAULT_LOADOUT, DEFAULT_LOADOUT], nam
     cheats: {}, // local cheat flags (HESOYAM panel); empty on the server
     rng: (seed >>> 0) || 1,
   };
+  physicsFor(state);
   return state;
 }
 
@@ -170,11 +184,13 @@ export function resetRound(state) {
     t.wp = t.maxWp = 100;
     t.fireCd = 0; t.gunState = 'ready'; t.prevFire = false;
     t.warmupLeft = 0; t.warmupDur = 0; t.warmupPower = false; t.warmup01 = 0; t.reloadDur = turretReloadOf(t);
-    t.speedCur = 0; t.turnCur = 0; t.trackL = 0; t.trackR = 0; t.nitro = 0;
+    t.speedCur = 0; t.turnCur = 0; t.trackL = 0; t.trackR = 0; t._cmdL = 0; t._cmdR = 0; t._driveL = 0; t._driveR = 0; t.q = null; t.vel = [0, 0, 0]; t.angVel = [0, 0, 0]; t.nitro = 0;
     t.y = 0; t.vy = 0; t.prevJump = false;
     t.pitch = 0; t.roll = 0; t.tipping = false; t.tipPitchTarget = 0; t.tipRollTarget = 0; t.tipBoxI = -1;
     t.alive = true; t.recoil = 0; t.hitFlash = 0;
   }
+  const phys = physicsByState.get(state) || physicsFor(state);
+  for (const t of state.tanks) phys.resetTank(t);
 }
 
 function emit(state, ev) {
@@ -220,6 +236,9 @@ function obbVsAabb(x, z, angle, halfW, halfL, rect) {
   return best;
 }
 
+// Legacy kinematic resolver: kept ONLY for the online client's local
+// prediction (public/main.js stepPrediction). The authoritative movement
+// uses the cannon-es rigid bodies in shared/tankPhysics.js.
 export function resolveTankCollisions(state, tank) {
   const r = tank.radius;
   const hull = HULLS[tank.loadout?.hull];
@@ -478,11 +497,16 @@ function fireRailgunBeam(state, tank, turret, power) {
   tank.recoil = Math.max(tank.recoil, power ? 0.32 : 0.2);
   // Shot recoil kicks the hull: impulse opposite the turret direction,
   // projected onto the hull's forward axis (scalar speed model).
-  const relAngle = wrapAngle(tank.turretAngle - tank.hullAngle);
-  const kick = -Math.cos(relAngle) * (power ? 1.8 : 1.3);
+  // Rigid-body recoil: fixed impulse opposite the barrel at the turret
+  // mount (cannon-es). Light hulls are kicked back harder than heavy ones.
+  // The returned value is the forward-projected velocity change, folded
+  // into the legacy track state so the drive controller keeps it.
+  const kick = physicsFor(state).applyRecoil(tank, tank.turretAngle);
   tank.speedCur = (tank.speedCur || 0) + kick;
   if (Number.isFinite(tank.trackL)) tank.trackL += kick;
   if (Number.isFinite(tank.trackR)) tank.trackR += kick;
+  if (Number.isFinite(tank._cmdL)) tank._cmdL += kick;
+  if (Number.isFinite(tank._cmdR)) tank._cmdR += kick;
   const dir = dirFromAngle(tank.turretAngle);
   const muzzle = 1.7 + tank.radius * 0.42;
   const ox = tank.x + dir.x * muzzle;
@@ -607,6 +631,7 @@ function applyDamage(state, tank, amount, attacker) {
   emit(state, { type: 'hit', tank: tank.index, x: tank.x, z: tank.z, damage: amount, hp: tank.hp });
   if (tank.hp <= 0) {
     tank.alive = false;
+    physicsByState.get(state)?.stopTank(tank);
     tank.speedCur = 0; tank.turnCur = 0; tank.gunState = 'ready'; tank.warmupLeft = 0; tank.warmup01 = 0;
     tank.deaths++;
     if (attacker !== tank.index && state.tanks[attacker]) state.tanks[attacker].kills++;
@@ -732,12 +757,12 @@ function updatePickups(state, dt) {
   }
 }
 
-function updateTank(state, tank, input, dt) {
+function prepareTankDrive(state, tank, input, dt) {
   const hull = HULLS[tank.loadout.hull];
-  const turret = TURRETS[tank.loadout.turret];
-  if (!tank.alive) return;
   const inp = input || emptyInput();
   const ch = state.cheats || {};
+  tank._driveL = 0; tank._driveR = 0; tank._jumpQueued = false; tank._hullDelta = 0;
+  if (!tank.alive) return inp;
   // Cheats (local modes only, player 1): автоаим / автошот.
   if (tank.index === 0 && (ch.autoAim || ch.autoShot)) {
     const foe = state.tanks[1 - tank.index];
@@ -752,56 +777,31 @@ function updateTank(state, tank, input, dt) {
     }
   }
 
-  // Jump (J): a vertical hop — impulse up, gravity pulls back down, landing
-  // kicks up dust (event). Airborne tanks fly OVER the railgun beam but
-  // still collide with walls on the ground plane as usual.
+  // Jump (J): cheat-only hop. The impulse itself is applied to the rigid
+  // body inside the physics step (velocity.y = 7.5); pressing again
+  // mid-air re-triggers it, so the cheat jump can be spammed to fly.
   const jumpPressed = !!inp.jump && !tank.prevJump;
   tank.prevJump = !!inp.jump;
-  // Cheat-only jump: with the cheat on, J re-triggers mid-air (vy resets),
-  // so it can be spammed to fly. Without it J does nothing.
-  if (jumpPressed && state.cheats?.jump) { tank.vy = 7.5; tank.tipping = false; }
-  if ((tank.y || 0) > 0 || (tank.vy || 0) > 0) {
-    if (tank.tipping) {
-      // Tipping over the box edge: rotate around the edge while sinking
-      // slowly — no teleport-drop when the center passes the edge.
-      tank.pitch = (tank.pitch || 0) + clamp((tank.tipPitchTarget || 0) - (tank.pitch || 0), -2.2 * dt, 2.2 * dt);
-      tank.roll = (tank.roll || 0) + clamp((tank.tipRollTarget || 0) - (tank.roll || 0), -2.2 * dt, 2.2 * dt);
-      tank.vy = -1.1;
-      tank.y = (tank.y || 0) + tank.vy * dt;
-      if (tank.y <= 0) {
-        tank.y = 0; tank.vy = 0; tank.tipping = false;
-        emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
-      }
-    } else {
-      tank.pitch = (tank.pitch || 0) + clamp(-(tank.pitch || 0), -3 * dt, 3 * dt);
-      tank.roll = (tank.roll || 0) + clamp(-(tank.roll || 0), -3 * dt, 3 * dt);
-      tank.vy = (tank.vy || 0) - 22 * dt;
-      tank.y = (tank.y || 0) + tank.vy * dt;
-      if (tank.y <= 0) {
-        tank.y = 0; tank.vy = 0;
-        emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
-      }
-    }
-  } else {
-    tank.pitch = (tank.pitch || 0) + clamp(-(tank.pitch || 0), -6 * dt, 6 * dt);
-    tank.roll = (tank.roll || 0) + clamp(-(tank.roll || 0), -6 * dt, 6 * dt);
-  }
+  if (jumpPressed && state.cheats?.jump) { tank._jumpQueued = true; tank.tipping = false; }
 
-  // Tracked differential drive: the tank rides on TWO tracks, each with its
-  // own speed. Center speed = average of the tracks, yaw rate = difference
-  // between them. Decomposed into center (s) + differential (q = yaw*TRACK_D)
-  // MoveTowards targets keep the 2013 patch numbers in free space (top
-  // speed, lateral accel, turn rate/accel, anti-inertial on turn reversal,
-  // pivot-in-place when the tracks counter-rotate). Wall contact can stall
-  // a single track (see resolveTankCollisions), which pivots the hull
-  // around the blocked side — how a real tracked vehicle steers.
+  // Tracked differential drive targets (2013 patch numbers): center speed
+  // MoveTowards by lateral accel, differential MoveTowards by turn accel
+  // (anti-inertial 280 deg/s^2 on reversal). TankPhysics turns these two
+  // desired track speeds into impulses at the four track contact points
+  // of the rigid hull body.
   tank.nitro = Math.max(0, (tank.nitro || 0) - dt);
   const nitroOn = tank.nitro > 0;
   const move = clamp(inp.move || 0, -1, 1);
   const maxSpeed = hull.speed * (nitroOn ? 1.3 : 1);
   const baseTarget = move >= 0 ? move * maxSpeed : move * maxSpeed * 0.68;
   const diffTarget = clamp(inp.turn || 0, -1, 1) * hull.turn * TRACK_D;
-  let vL = tank.trackL, vR = tank.trackR;
+  // The commanded track speeds persist across ticks (they ramp by the
+  // 2013 accel limits); the actual speeds are read back from the rigid
+  // body after each physics step and may lag when the hull is wedged.
+  let vL = tank._cmdL, vR = tank._cmdR;
+  if (!Number.isFinite(vL) || !Number.isFinite(vR)) {
+    vL = tank.trackL; vR = tank.trackR;
+  }
   if (!Number.isFinite(vL) || !Number.isFinite(vR)) {
     const s0 = tank.speedCur || 0, q0 = (tank.turnCur || 0) * TRACK_D;
     vL = s0 + q0; vR = s0 - q0;
@@ -814,31 +814,61 @@ function updateTank(state, tank, input, dt) {
     qRate = ANTI_INERTIAL_TURN_ACCEL * TRACK_D;
   }
   q += clamp(diffTarget - q, -qRate * dt, qRate * dt);
-  tank.trackL = s + q; tank.trackR = s - q;
-  tank.speedCur = s;
-  tank.turnCur = q / TRACK_D;
+  tank._driveL = s + q; tank._driveR = s - q;
+  tank._cmdL = tank._driveL; tank._cmdR = tank._driveR;
   tank.cmdYaw = diffTarget / TRACK_D; // driver-commanded yaw this tick
   tank.cmdSpeed = baseTarget; // driver-demanded center speed this tick
-  const prevHullAngle = tank.hullAngle;
-  tank.hullAngle = wrapAngle(tank.hullAngle + tank.turnCur * dt);
-  const hullDelta = wrapAngle(tank.hullAngle - prevHullAngle);
-  const dir = dirFromAngle(tank.hullAngle);
-  tank.x += dir.x * tank.speedCur * dt;
-  tank.z += dir.z * tank.speedCur * dt;
+  return inp;
+}
 
-  // Turret is keyboard-driven only (Z/X) — mouse aim is gone. Turning the
-  // hull carries the turret with it, preserving the relative angle.
-  tank.turretAngle = wrapAngle(tank.turretAngle + hullDelta
-    + clamp(inp.turretDelta || 0, -1, 1) * 2.0 * dt);
-
-  tank.fireCd = Math.max(0, tank.fireCd - dt);
-  if (ch.instantReload && tank.index === 0 && tank.gunState === 'reload') {
-    tank.gunState = 'ready'; tank.wp = tank.maxWp; // cheat: мгновенная перезарядка
+// After the rigid-body step, settle tanks that are resting on a support
+// (ground, crate top, foe top) onto the exact height. The support rule is
+// the v3.7 one: the tank CENTER must be over the support, so a corner
+// graze beside a crate falls instead of floating; a half-off hull tips
+// over the edge through the contact solver (no snap, natural pitch/roll).
+function applySupportSnap(state, tank, phys) {
+  const rec = phys.records[tank.index];
+  if (!rec) return;
+  const prevY = rec.prevY || 0, prevVy = rec.prevVy || 0;
+  if ((tank.vy || 0) > 0.6) return;
+  let support = null;
+  for (const ob of ARENA.obstacles) {
+    const overBox = Math.abs(tank.x - ob.x) <= ob.w / 2 + 0.3
+      && Math.abs(tank.z - ob.z) <= ob.d / 2 + 0.3;
+    if (overBox && tank.y >= ob.h - 0.55 && tank.y <= ob.h + 0.45) support = ob.h;
   }
-  tank.recoil = Math.max(0, tank.recoil - dt * 2.4);
-  tank.hitFlash = Math.max(0, tank.hitFlash - dt);
-  resolveTankCollisions(state, tank);
+  const foe = state.tanks[1 - tank.index];
+  if (foe && foe.alive) {
+    const foeTop = (foe.y || 0) + 2 * HULL_HALF_HEIGHT;
+    const d = Math.hypot(tank.x - foe.x, tank.z - foe.z);
+    if (d < foe.radius + 0.35 && tank.y >= foeTop - 0.55 && tank.y <= foeTop + 0.45) {
+      support = support === null ? foeTop : Math.max(support, foeTop);
+    }
+  }
+  if (support === null && tank.y <= 0.35) support = 0;
+  if (support === null) return;
+  const landedHard = prevVy < -2 || prevY > support + 0.3;
+  phys.setTankSupportY(tank, support);
+  if (landedHard && prevY > support + 0.05) {
+    emit(state, { type: 'land', tank: tank.index, x: tank.x, z: tank.z });
+  }
+}
 
+function finishTank(state, tank, inp, dt) {
+  const ch = state.cheats || {};
+  if (tank.alive) {
+    // Turret is keyboard-driven only (Z/X) — mouse aim is gone. Turning
+    // the hull carries the turret with it, preserving the relative angle.
+    const hullDelta = tank._hullDelta || 0;
+    tank.turretAngle = wrapAngle(tank.turretAngle + hullDelta
+      + clamp(inp.turretDelta || 0, -1, 1) * 2.0 * dt);
+    tank.fireCd = Math.max(0, tank.fireCd - dt);
+    if (ch.instantReload && tank.index === 0 && tank.gunState === 'reload') {
+      tank.gunState = 'ready'; tank.wp = tank.maxWp; // cheat: мгновенная перезарядка
+    }
+    tank.recoil = Math.max(0, tank.recoil - dt * 2.4);
+    tank.hitFlash = Math.max(0, tank.hitFlash - dt);
+  }
   updateRailgun(state, tank, inp, dt);
 }
 
@@ -879,8 +909,15 @@ export function stepMatch(state, inputs, dt = DT) {
   if (state.phase === 'matchEnd') return state;
 
   state.phaseTimer -= dt;
-  updateTank(state, state.tanks[0], inputs[0], dt);
-  updateTank(state, state.tanks[1], inputs[1], dt);
+  const prepared = [
+    prepareTankDrive(state, state.tanks[0], inputs[0], dt),
+    prepareTankDrive(state, state.tanks[1], inputs[1], dt),
+  ];
+  const phys = physicsFor(state);
+  phys.step(state, dt);
+  for (const tank of state.tanks) applySupportSnap(state, tank, phys);
+  finishTank(state, state.tanks[0], prepared[0], dt);
+  finishTank(state, state.tanks[1], prepared[1], dt);
   updateShells(state, dt);
   updatePickups(state, dt);
 
@@ -915,18 +952,28 @@ export function snapshot(state) {
     scores: state.scores.slice(),
     roundWinner: state.roundWinner,
     matchWinner: state.matchWinner,
-    tanks: state.tanks.map(t => ({
-      index: t.index, name: t.name, loadout: t.loadout,
-      x: +t.x.toFixed(3), z: +t.z.toFixed(3), y: +(t.y || 0).toFixed(3), vy: +(t.vy || 0).toFixed(3),
-      pitch: +(t.pitch || 0).toFixed(3), roll: +(t.roll || 0).toFixed(3),
-      hullAngle: +t.hullAngle.toFixed(4), turretAngle: +t.turretAngle.toFixed(4),
-      hp: Math.round(t.hp), maxHp: t.maxHp,
-      wp: Math.round(t.wp), maxWp: t.maxWp,
-      alive: t.alive, recoil: +t.recoil.toFixed(3), hitFlash: +t.hitFlash.toFixed(3),
-      gunState: t.gunState || 'ready', warmup01: +(t.warmup01 || 0).toFixed(3), speedCur: +(t.speedCur || 0).toFixed(3),
-      nitro: +(t.nitro || 0).toFixed(2), turnCur: +(t.turnCur || 0).toFixed(4),
-      kills: t.kills,
-    })),
+    tanks: state.tanks.map(t => {
+      const rec = physicsByState.get(state)?.records?.[t.index];
+      const q = rec?.body?.quaternion || null;
+      const vel = rec?.body?.velocity || null;
+      const ang = rec?.body?.angularVelocity || null;
+      return {
+        index: t.index, name: t.name, loadout: t.loadout,
+        x: +t.x.toFixed(3), z: +t.z.toFixed(3), y: +(t.y || 0).toFixed(3), vy: +(t.vy || 0).toFixed(3),
+        pitch: +(t.pitch || 0).toFixed(3), roll: +(t.roll || 0).toFixed(3),
+        q: q ? [+q.x.toFixed(4), +q.y.toFixed(4), +q.z.toFixed(4), +q.w.toFixed(4)]
+          : (Array.isArray(t.q) ? t.q.map(v => +(+v).toFixed(4)) : null),
+        vel: vel ? [+vel.x.toFixed(3), +vel.y.toFixed(3), +vel.z.toFixed(3)] : (t.vel || [0, 0, 0]),
+        angVel: ang ? [+ang.x.toFixed(3), +ang.y.toFixed(3), +ang.z.toFixed(3)] : (t.angVel || [0, 0, 0]),
+        hullAngle: +t.hullAngle.toFixed(4), turretAngle: +t.turretAngle.toFixed(4),
+        hp: Math.round(t.hp), maxHp: t.maxHp,
+        wp: Math.round(t.wp), maxWp: t.maxWp,
+        alive: t.alive, recoil: +t.recoil.toFixed(3), hitFlash: +t.hitFlash.toFixed(3),
+        gunState: t.gunState || 'ready', warmup01: +(t.warmup01 || 0).toFixed(3), speedCur: +(t.speedCur || 0).toFixed(3),
+        nitro: +(t.nitro || 0).toFixed(2), turnCur: +(t.turnCur || 0).toFixed(4),
+        kills: t.kills,
+      };
+    }),
     shells: state.shells.map(s => ({
       id: s.id, owner: s.owner, x: +s.x.toFixed(3), z: +s.z.toFixed(3),
       vx: +s.vx.toFixed(2), vz: +s.vz.toFixed(2), power: s.power, bounces: s.bounces,
