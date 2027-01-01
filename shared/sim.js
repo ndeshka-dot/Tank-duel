@@ -27,14 +27,22 @@ export const ARENA = {
 };
 
 // Old Tanki Flash archive loadout: two hulls (Wasp M3, Hornet M3) and one turret (Railgun M3).
+// Hull handling follows the Tanki patch 11.12.2013 Mk1 parameters:
+//   speed (m/s), lateral accel (m/s^2), turning speed (deg/s),
+//   turning accel (deg/s^2). Turn accel is shared: 130 deg/s^2, with
+//   anti-inertial turning accel 280 deg/s^2 when the turn input reverses.
+const DEG = Math.PI / 180;
+export const ANTI_INERTIAL_TURN_ACCEL = 280 * DEG;
 export const HULLS = {
   wasp: {
     id: 'wasp', name: 'Олд Васп M3', desc: 'Лёгкий и самый быстрый корпус',
-    hp: 82, speed: 9.6, turn: 3.5, wpRegen: 18.5, radius: 0.98, mass: 0.85,
+    hp: 82, speed: 10.0, accel: 15, turn: 100 * DEG, turnAccel: 130 * DEG,
+    wpRegen: 18.5, radius: 0.98, mass: 0.85,
   },
   hornet: {
     id: 'hornet', name: 'Олд Хорнет M3', desc: 'Прочнее Васпа, чуть медленнее',
-    hp: 112, speed: 8.4, turn: 3.0, wpRegen: 16, radius: 1.12, mass: 1.05,
+    hp: 112, speed: 9.8, accel: 10, turn: 120 * DEG, turnAccel: 130 * DEG,
+    wpRegen: 16, radius: 1.12, mass: 1.05,
   },
 };
 
@@ -99,6 +107,7 @@ function makeTank(index, loadout, name) {
     reloadDur: 5,
     speedCur: 0,
     turnCur: 0,
+    nitro: 0, // seconds of nitro (pickup) left: +30% speed, +0.5 accel
     alive: true,
     recoil: 0,
     hitFlash: 0,
@@ -154,7 +163,7 @@ export function resetRound(state) {
     t.wp = t.maxWp = 100;
     t.fireCd = 0; t.gunState = 'ready'; t.prevFire = false;
     t.warmupLeft = 0; t.warmupDur = 0; t.warmupPower = false; t.warmup01 = 0; t.reloadDur = turretReloadOf(t);
-    t.speedCur = 0; t.turnCur = 0;
+    t.speedCur = 0; t.turnCur = 0; t.nitro = 0;
     t.alive = true; t.recoil = 0; t.hitFlash = 0;
   }
 }
@@ -488,7 +497,7 @@ function updatePickups(state, dt) {
       if (dist2(t.x, t.z, p.x, p.z) < (t.radius + 0.95) ** 2) {
         if (p.kind === 'repair') t.hp = Math.min(t.maxHp, t.hp + 28);
         else if (p.kind === 'energy') t.wp = Math.min(t.maxWp, t.wp + 45);
-        else { t.wp = t.maxWp; t.fireCd = 0; }
+        else t.nitro = 6; // 'overdrive' box = nitro: +30% speed, +0.5 accel for 6 s
         emit(state, { type: 'pickup', x: p.x, z: p.z, kind: p.kind, tank: t.index });
         state.pickups.splice(i, 1);
         break;
@@ -503,19 +512,27 @@ function updateTank(state, tank, input, dt) {
   if (!tank.alive) return;
   const inp = input || emptyInput();
 
-  // Hull inertia: turn rate and ground speed spool up/down instead of snapping
+  // Tanki 2013 handling: rigid MoveTowards to the target turn rate and
+  // ground speed (no drag inertia). Turning is its own axis — same rate
+  // standing still or at full speed. Reversing the turn input uses the
+  // anti-inertial turning acceleration.
+  tank.nitro = Math.max(0, (tank.nitro || 0) - dt);
+  const nitroOn = tank.nitro > 0;
   const targetTurn = clamp(inp.turn || 0, -1, 1) * hull.turn;
   tank.turnCur = tank.turnCur || 0;
-  tank.turnCur += clamp(targetTurn - tank.turnCur, -9 * dt, 9 * dt);
+  let turnRate = hull.turnAccel;
+  if (targetTurn !== 0 && Math.sign(targetTurn) !== Math.sign(tank.turnCur)) {
+    turnRate = ANTI_INERTIAL_TURN_ACCEL;
+  }
+  tank.turnCur += clamp(targetTurn - tank.turnCur, -turnRate * dt, turnRate * dt);
   const prevHullAngle = tank.hullAngle;
   tank.hullAngle = wrapAngle(tank.hullAngle + tank.turnCur * dt);
   const hullDelta = wrapAngle(tank.hullAngle - prevHullAngle);
   const move = clamp(inp.move || 0, -1, 1);
-  const targetSpeed = move >= 0 ? move * hull.speed : move * hull.speed * 0.68;
+  const maxSpeed = hull.speed * (nitroOn ? 1.3 : 1);
+  const targetSpeed = move >= 0 ? move * maxSpeed : move * maxSpeed * 0.68;
   tank.speedCur = tank.speedCur || 0;
-  const accelerating = Math.sign(targetSpeed) === Math.sign(tank.speedCur)
-    && Math.abs(targetSpeed) > Math.abs(tank.speedCur);
-  const accel = accelerating ? 13 : 26;
+  const accel = (hull.accel || 13) + (nitroOn ? 0.5 : 0);
   tank.speedCur += clamp(targetSpeed - tank.speedCur, -accel * dt, accel * dt);
   const dir = dirFromAngle(tank.hullAngle);
   tank.x += dir.x * tank.speedCur * dt;
@@ -615,6 +632,7 @@ export function snapshot(state) {
       wp: Math.round(t.wp), maxWp: t.maxWp,
       alive: t.alive, recoil: +t.recoil.toFixed(3), hitFlash: +t.hitFlash.toFixed(3),
       gunState: t.gunState || 'ready', warmup01: +(t.warmup01 || 0).toFixed(3), speedCur: +(t.speedCur || 0).toFixed(3),
+      nitro: +(t.nitro || 0).toFixed(2),
       kills: t.kills,
     })),
     shells: state.shells.map(s => ({
