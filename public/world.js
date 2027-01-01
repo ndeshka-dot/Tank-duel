@@ -132,6 +132,41 @@ function hazardTexture() {
   return tex;
 }
 
+function smokeTexture() {
+  // Irregular soft puff: overlapping blotches, eroded edges — a dust sprite,
+  // not a hard ball. Used for track dust with normal blending.
+  const c = makeCanvas(128, 128), g = c.getContext('2d');
+  const base = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  base.addColorStop(0, 'rgba(255,255,255,0.55)');
+  base.addColorStop(0.55, 'rgba(255,255,255,0.28)');
+  base.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = base; g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 46; i++) {
+    const a = Math.random() * Math.PI * 2, r = Math.random() * 44;
+    const x = 64 + Math.cos(a) * r, y = 64 + Math.sin(a) * r * 0.82;
+    const rad = 8 + Math.random() * 20;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    const al = 0.05 + Math.random() * 0.10;
+    gr.addColorStop(0, 'rgba(255,255,255,' + al + ')');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+  }
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 22; i++) {
+    const a = Math.random() * Math.PI * 2, r = 34 + Math.random() * 26;
+    const x = 64 + Math.cos(a) * r, y = 64 + Math.sin(a) * r * 0.82;
+    const rad = 6 + Math.random() * 16;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, 'rgba(0,0,0,' + (0.25 + Math.random() * 0.4) + ')');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+  return new THREE.CanvasTexture(c);
+}
+
 function glowTexture() {
   const c = makeCanvas(64, 64), g = c.getContext('2d');
   const grad = g.createRadialGradient(32, 32, 2, 32, 32, 32);
@@ -465,8 +500,8 @@ class TankModel {
   }
 
   updatePlate(tank) {
-    // Own tank: HP + charge bars centered ON the turret, at turret level,
-    // no nickname. Enemy: nickname only, floating higher over the hull.
+    // Own tank: compact classic-Tanki-style HP + charge bars centered on
+    // the turret, just above its roof, no nickname. Enemy: nickname only.
     // Local 2P: both get bars. The plate is reparented to the turret pivot
     // for own tanks so it tracks the turret mount point exactly (the hull
     // center projects off to the side of the turret on screen).
@@ -474,8 +509,8 @@ class TankModel {
     if (this.nameplate.parent !== wantParent) {
       wantParent.add(this.nameplate);
       if (this.isOwn) {
-        this.nameplate.position.set(0, 0.38, 0); // turret mid-height
-        this.nameplate.scale.set(2.05, 0.58, 1);
+        this.nameplate.position.set(0, 0.84, 0); // just above the turret roof
+        this.nameplate.scale.set(1.5, 0.42, 1);  // bars end up ~turret width
       } else {
         this.nameplate.position.set(0, 2.45, 0);
         this.nameplate.scale.set(2.7, 0.76, 1);
@@ -508,10 +543,10 @@ class TankModel {
         g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
       };
       const hpFrac = clamp(tank.hp / tank.maxHp, 0, 1);
-      // Identical bars: same width AND height, block centered in the canvas
-      // (x=33 w=190 -> canvas center 128; y 21..51 -> canvas center 36).
-      bar(33, 21, 190, 12, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#5fce3a', '#143d0a');
-      bar(33, 39, 190, 12, clamp(tank.wp / tank.maxWp, 0, 1), '#ffa028', '#4d2c05');
+      // Identical thin bars like the classic screenshots: same width AND
+      // height, compact block centered in the canvas.
+      bar(33, 24, 190, 10, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#5fce3a', '#143d0a');
+      bar(33, 40, 190, 10, clamp(tank.wp / tank.maxWp, 0, 1), '#ffa028', '#4d2c05');
     }
     this.plateTex.needsUpdate = true;
   }
@@ -580,6 +615,7 @@ export class World3D {
     this.time = 0;
 
     this.glowTex = glowTexture();
+    this.smokeTex = smokeTexture();
     this.concreteTex = concreteTexture(false);
     this.crateTex = concreteTexture(true);
     this.hazardTex = hazardTexture();
@@ -712,6 +748,18 @@ export class World3D {
       this.particles.push({ mesh, life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, scale: 0.2, gravity: 0 });
     }
     this.pIndex = 0;
+    this.dustPuffs = [];
+    for (let i = 0; i < 48; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.smokeTex, color: 0xbfae8e, transparent: true, opacity: 0, depthWrite: false,
+      });
+      const mesh = new THREE.Sprite(mat);
+      mesh.visible = false;
+      mesh.renderOrder = 2;
+      this.scene.add(mesh);
+      this.dustPuffs.push({ mesh, mat, life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, scale: 0.5, spin: 0 });
+    }
+    this.dustIndex = 0;
     this.rings = [];
     for (let i = 0; i < 14; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.7, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -817,6 +865,19 @@ export class World3D {
     p.mesh.scale.setScalar(scale);
     p.vx = vx; p.vy = vy; p.vz = vz;
     p.scale = scale; p.life = life; p.maxLife = life; p.gravity = gravity;
+  }
+
+  spawnDust(x, y, z, vx, vy, vz, scale, life) {
+    const p = this.dustPuffs[this.dustIndex];
+    this.dustIndex = (this.dustIndex + 1) % this.dustPuffs.length;
+    p.mesh.visible = true;
+    p.mesh.position.set(x, y, z);
+    p.mesh.scale.set(scale, scale, 1);
+    p.mat.rotation = Math.random() * Math.PI * 2;
+    p.mat.opacity = 0;
+    p.vx = vx; p.vy = vy; p.vz = vz;
+    p.scale = scale; p.life = life; p.maxLife = life;
+    p.spin = (Math.random() - 0.5) * 1.4;
   }
 
   spawnRing(x, z, color, maxScale, life = 0.45) {
@@ -1021,17 +1082,20 @@ export class World3D {
       // Animated treads + dust kicked up under each track
       const groundSpeed = t.speedCur || 0;
       m.animateTracks(t.alive ? groundSpeed : 0, dt);
-      if (t.alive && Math.abs(groundSpeed) > 1.2 && Math.random() < Math.abs(groundSpeed) * 0.05) {
+      if (t.alive && Math.abs(groundSpeed) > 1.2
+          && Math.random() < dt * 30 * Math.min(1, Math.abs(groundSpeed) / 9)) {
         const d = dirFromAngle(t.hullAngle);
         const perp = { x: d.z, z: -d.x };
         const trackOff = (t.radius || 1.1) * 0.78;
         const side = Math.random() < 0.5 ? -1 : 1;
-        const bx = t.x - d.x * 1.25 + perp.x * trackOff * side;
-        const bz = t.z - d.z * 1.25 + perp.z * trackOff * side;
-        this.spawnParticle(bx, 0.12, bz,
-          -d.x * groundSpeed * 0.12 + (Math.random() - 0.5) * 0.8, 0.6 + Math.random() * 0.5,
-          -d.z * groundSpeed * 0.12 + (Math.random() - 0.5) * 0.8,
-          0xb9a37e, 0.16, 0.45, -0.4);
+        const bx = t.x - d.x * 1.35 + perp.x * trackOff * side;
+        const bz = t.z - d.z * 1.35 + perp.z * trackOff * side;
+        const back = -Math.sign(groundSpeed) * Math.abs(groundSpeed) * 0.16;
+        this.spawnDust(bx, 0.18, bz,
+          d.x * back + perp.x * side * 0.25 + (Math.random() - 0.5) * 0.5,
+          0.45 + Math.random() * 0.5,
+          d.z * back + perp.z * side * 0.25 + (Math.random() - 0.5) * 0.5,
+          0.45 + Math.random() * 0.35, 0.9 + Math.random() * 0.7);
       }
     }
   }
@@ -1115,6 +1179,23 @@ export class World3D {
   }
 
   updateParticles(dt) {
+    for (const p of this.dustPuffs) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.mesh.visible = false; p.mat.opacity = 0; continue; }
+      const f = 1 - p.life / p.maxLife; // age 0 -> 1
+      const drag = Math.exp(-1.6 * dt);
+      p.vx *= drag; p.vz *= drag;
+      p.vy += (0.22 - p.vy) * Math.min(1, dt * 2); // settles into a slow rise
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      if (p.mesh.position.y < 0.16) p.mesh.position.y = 0.16;
+      const sc = p.scale * (0.55 + f * 2.3); // expands as it dissipates
+      p.mesh.scale.set(sc, sc, 1);
+      p.mat.rotation += p.spin * dt;
+      p.mat.opacity = 0.32 * Math.sin(Math.PI * Math.min(1, f * 1.08));
+    }
     for (const p of this.particles) {
       if (p.life <= 0) continue;
       p.life -= dt;
