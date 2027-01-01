@@ -236,14 +236,16 @@ export function resolveTankCollisions(state, tank) {
   const applyContact = (nx, nz, side) => {
     ensureTracks();
     const dFwd = f.x * nx + f.z * nz;
-    if (side <= 0 && tank.trackL * dFwd < 0) tank.trackL = 0;
-    if (side >= 0 && tank.trackR * dFwd < 0) tank.trackR = 0;
-    // Cap the resulting yaw at the hull's turning speed by scaling BOTH
-    // track speeds down proportionally. The blocked track stays at 0 and
-    // the free track is cut to match — one working track delivers one
-    // track's worth of power; it must not keep driving at full speed (and
-    // certainly must not resurrect the blocked track) as if both worked.
-    const maxTurn = hull?.turn ?? 2;
+    let stalled = false;
+    if (side <= 0 && tank.trackL * dFwd < 0) { tank.trackL = 0; stalled = true; }
+    if (side >= 0 && tank.trackR * dFwd < 0) { tank.trackR = 0; stalled = true; }
+    // Cap the resulting yaw by scaling BOTH track speeds down
+    // proportionally. The blocked track stays at 0 and the free track is
+    // cut to match. And when a track actually stalled, the free track is
+    // ~4x weaker still: the wedged part of the hull (its weight leaning on
+    // the wall) pushes back against the pivot, so alignment against a wall
+    // settles gradually at a quarter of the free turning rate.
+    const maxTurn = (hull?.turn ?? 2) * (stalled ? 0.25 : 1);
     let yawNow = (tank.trackL - tank.trackR) / (2 * TRACK_D);
     if (Math.abs(yawNow) > maxTurn) {
       const k = maxTurn / Math.abs(yawNow);
