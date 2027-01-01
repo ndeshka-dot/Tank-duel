@@ -43,7 +43,14 @@
 [MapMakersAndProgrammers/tanki-model-archive](https://github.com/MapMakersAndProgrammers/tanki-model-archive)
 (папки `Flash/Hulls/Old/Wasp/M3`, `Flash/Hulls/Old/Hornet/M3`, `Flash/Turrets/Old/Railgun/M3`).
 
-## Запуск
+## Физика движения (модель Tanki, патч 11.12.2013)
+Без физического движка: фиксированный шаг 60 Гц на сервере, тот же код на клиенте
+(бот/2P локально, предсказание в онлайне). Движение — два `MoveTowards`:
+скорость к целевой по `lateralAccel` корпуса, поворот — отдельная ось
+(`turnAccel`, при реверсе — anti-inertial 280°/с²), поворот не зависит от скорости.
+Wasp: 10.0 м/с, 15 м/с², 100°/с. Hornet: 9.8 м/с, 10 м/с², 120°/с. Ускорение поворота
+130°/с². Нитра (ящик overdrive): ×1.3 к скорости, +0.5 к разгону, 6 с. Выстрел рельсы
+даёт импульс отдачи корпусу назад.## Запуск
 
 Требуется Node.js 18+.
 

@@ -699,6 +699,7 @@ function frame(now) {
       acc -= DT;
       steps++;
     }
+    if (acc > DT * 6) acc = 0; // long stall: drop the backlog, don't spiral
     if (!prevLocalTanks) {
       prevLocalTanks = state.tanks.map(t => ({ x: t.x, z: t.z, hullAngle: t.hullAngle, turretAngle: t.turretAngle }));
     }

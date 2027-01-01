@@ -184,3 +184,27 @@ function wrapDiff(a) {
 }
 
 console.log('All simulation tests passed.');
+
+// 9. Railgun recoil kicks the hull backwards; nitro boosts top speed x1.3
+{
+  const s = createMatch({ seed: 21 });
+  run(s, 180, () => [emptyInput(), emptyInput()]);
+  stepMatch(s, [{ ...emptyInput(), fire: true }, emptyInput()], DT); // start warmup
+  let kicked = false;
+  for (let i = 0; i < 90 && !kicked; i++) {
+    stepMatch(s, [emptyInput(), emptyInput()], DT);
+    if (s.events.some(e => e.type === 'railgun')) {
+      assert.ok(s.tanks[0].speedCur < -0.5, 'recoil should push the shooter back, got ' + s.tanks[0].speedCur);
+      kicked = true;
+    }
+  }
+  assert.ok(kicked, 'railgun shot should have fired');
+
+  const s2 = createMatch({ seed: 22 });
+  run(s2, 180, () => [emptyInput(), emptyInput()]);
+  s2.tanks[0].nitro = 6;
+  const fwd = { ...emptyInput(), move: 1 };
+  run(s2, 60, () => [fwd, emptyInput()]);
+  assert.ok(s2.tanks[0].speedCur > 12, 'nitro top speed should exceed 12 m/s, got ' + s2.tanks[0].speedCur);
+}
+console.log('All simulation tests passed.');
