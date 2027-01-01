@@ -35,6 +35,7 @@ jobs:
           cp node_modules/three/build/three.module.js _site/vendor/
           cp node_modules/three/build/three.core.js _site/vendor/
           cp node_modules/three/examples/jsm/loaders/TDSLoader.js _site/vendor/
+          cp node_modules/cannon-es/dist/cannon-es.js _site/vendor/
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

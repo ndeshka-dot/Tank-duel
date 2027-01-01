@@ -25,6 +25,8 @@ const MIME = {
 
 const STATIC_MAP = {
   '/shared/sim.js': path.join(__dirname, 'shared', 'sim.js'),
+  '/shared/tankPhysics.js': path.join(__dirname, 'shared', 'tankPhysics.js'),
+  '/vendor/cannon-es.js': path.join(__dirname, 'node_modules', 'cannon-es', 'dist', 'cannon-es.js'),
   '/vendor/three.module.js': path.join(__dirname, 'node_modules', 'three', 'build', 'three.module.js'),
   '/vendor/three.core.js': path.join(__dirname, 'node_modules', 'three', 'build', 'three.core.js'),
   '/vendor/TDSLoader.js': path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm', 'loaders', 'TDSLoader.js'),

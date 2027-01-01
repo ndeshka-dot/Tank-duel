@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  createMatch, stepMatch, emptyInput, computeBotInput, DT,
+  createMatch, stepMatch, emptyInput, computeBotInput, DT, snapshot,
   TURRETS, HULLS, ARENA, WIN_SCORE,
 } from '../shared/sim.js';
 
@@ -141,7 +141,7 @@ function run(state, ticks, inputsFn) {
   const before1 = s.tanks[1].turretAngle;
   const manual = { ...emptyInput(), turretDelta: 1 };
   run(s, 60, () => [emptyInput(), manual]);
-  assert.ok(Math.abs(s.tanks[0].turretAngle - before0) < 1e-9, 'idle turret should not rotate');
+  assert.ok(Math.abs(wrapDiff(s.tanks[0].turretAngle - before0)) < 1e-6, 'idle turret should not rotate (rigid-body jitter only)');
   assert.ok(Math.abs(wrapDiff(s.tanks[1].turretAngle - before1)) > 1.5, 'manual turret should rotate');
 }
 
@@ -233,8 +233,68 @@ function wrapDiff(a) {
   assert.ok(t.y < 1.8 && t.y > 0.9, 'tank should be sinking gradually off the edge, y=' + t.y);
   assert.ok(Math.abs(t.pitch) > 0.15, 'tank should be tipping over the edge, pitch=' + t.pitch);
   run(s, 240, () => [emptyInput(), emptyInput()]);
-  assert.equal(t.y, 0, 'tank should end on the ground');
+  // Rigid body: parked half-off, the hull bridges between the crate edge
+  // and the ground at a pitch (it does not flatten until it drives off).
+  assert.ok(Math.abs(t.pitch) > 0.4, 'parked half-off hull should rest pitched on the edge, pitch=' + t.pitch);
+  assert.ok(t.y > 0.5, 'bridged hull stays up on the edge contact, y=' + t.y);
+  // Driving forward off the edge: the hull slides clear and flattens on
+  // the ground.
+  t.hullAngle = Math.PI / 2; t.turretAngle = Math.PI / 2; // face +x (already is)
+  run(s, 180, () => [{ ...emptyInput(), move: 1 }, emptyInput()]);
+  assert.equal(t.y, 0, 'tank should end flat on the ground after driving off, y=' + t.y);
   assert.ok(Math.abs(t.pitch) < 0.05, 'pitch should settle on the ground, pitch=' + t.pitch);
+}
+// 13. cannon-es rigid-body physics: quaternion in snapshots, pivot in
+// place from counter-rotating tracks, top speed, recoil by mass
+{
+  const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+  // Pivot in place: counter-rotating tracks yaw the hull, ~no translation
+  const s = createMatch({ seed: 77 });
+  run(s, 180, () => [emptyInput(), emptyInput()]);
+  const t = s.tanks[0];
+  const x0 = t.x, z0 = t.z;
+  let prev = t.hullAngle, total = 0;
+  for (let i = 0; i < 120; i++) {
+    stepMatch(s, [{ ...emptyInput(), turn: 1 }, emptyInput()], DT);
+    total += wrap(t.hullAngle - prev); prev = t.hullAngle;
+  }
+  assert.ok(total > 2.2, 'pivot should rotate ~146deg in 2s, got ' + (total * 180 / Math.PI).toFixed(0));
+  assert.ok(Math.hypot(t.x - x0, t.z - z0) < 0.5, 'pivot should stay in place');
+
+  // Top speed in a clear lane (2013 number preserved through the servo)
+  const s2 = createMatch({ seed: 78 });
+  run(s2, 180, () => [emptyInput(), emptyInput()]);
+  const t2 = s2.tanks[0];
+  t2.x = -10; t2.z = 13; t2.hullAngle = Math.PI / 2; t2.turretAngle = Math.PI / 2;
+  run(s2, 120, () => [{ ...emptyInput(), move: 1 }, emptyInput()]);
+  assert.ok(t2.speedCur > 9, 'wasp should reach ~10 m/s, got ' + t2.speedCur);
+  const snap = snapshot(s2);
+  const q = snap.tanks[0].q;
+  assert.ok(Array.isArray(q) && q.length === 4, 'snapshot should carry a quaternion');
+  const qn = Math.hypot(q[0], q[1], q[2], q[3]);
+  assert.ok(Math.abs(qn - 1) < 0.01, 'quaternion should be normalized, |q|=' + qn);
+  assert.ok(snap.tanks[0].vel.every(Number.isFinite), 'snapshot velocity should be finite');
+
+  // Recoil: the same impulse kicks the light Wasp back harder than the Hornet
+  const recoilSpeed = (hullId) => {
+    const sm = createMatch({ seed: 79, loadouts: [{ hull: hullId, turret: 'railgun' }, { hull: 'wasp', turret: 'railgun' }] });
+    run(sm, 180, () => [emptyInput(), emptyInput()]);
+    const a = sm.tanks[0], b = sm.tanks[1];
+    a.x = -10; a.z = 13; a.hullAngle = Math.PI / 2; a.turretAngle = Math.PI / 2;
+    b.x = 15; b.z = 13;
+    stepMatch(sm, [{ ...emptyInput(), fire: true }, emptyInput()], DT);
+    for (let i = 0; i < 120; i++) {
+      stepMatch(sm, [emptyInput(), emptyInput()], DT);
+      if (sm.events.some(e => e.type === 'railgun')) break;
+    }
+    run(sm, 3, () => [emptyInput(), emptyInput()]);
+    return a.speedCur;
+  };
+  const kickWasp = recoilSpeed('wasp');
+  const kickHornet = recoilSpeed('hornet');
+  assert.ok(kickWasp < -1.0, 'wasp should recoil backwards, got ' + kickWasp);
+  assert.ok(kickWasp < kickHornet - 0.4,
+    `light hull should recoil harder than heavy (wasp ${kickWasp.toFixed(2)} vs hornet ${kickHornet.toFixed(2)})`);
 }
 console.log('All simulation tests passed.');
 

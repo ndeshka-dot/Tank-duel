@@ -536,11 +536,18 @@ class TankModel {
     this.plateTex.needsUpdate = true;
   }
 
-  setTransform(x, z, hullAngle, turretAngle, recoil = 0, hitFlash = 0, alive = true, charge = 0, y = 0, pitch = 0, roll = 0) {
+  setTransform(x, z, hullAngle, turretAngle, recoil = 0, hitFlash = 0, alive = true, charge = 0, y = 0, pitch = 0, roll = 0, quat = null) {
     this.root.position.set(x, y, z);
-    this.root.rotation.x = pitch;
-    this.root.rotation.z = roll;
-    this.root.rotation.y = hullAngle;
+    if (quat && quat.length === 4) {
+      // Rigid-body orientation from the physics sim (full quaternion:
+      // yaw/pitch/roll incl. flips), normalized defensively.
+      const n = Math.hypot(quat[0], quat[1], quat[2], quat[3]) || 1;
+      this.root.quaternion.set(quat[0] / n, quat[1] / n, quat[2] / n, quat[3] / n);
+    } else {
+      this.root.rotation.x = pitch;
+      this.root.rotation.z = roll;
+      this.root.rotation.y = hullAngle;
+    }
     this.turretPivot.rotation.y = wrapAngle(turretAngle - hullAngle);
     this.recoilGroup.position.z = -recoil * 0.7;
     this.bodyMat.emissive.setHex(hitFlash > 0 ? 0x883322 : 0x000000);
@@ -1065,7 +1072,7 @@ export class World3D {
       const t = tanks[i], m = this.tanks[i];
       if (!t || !m) continue;
       m.isOwn = bothBars || i === ownIndex;
-      m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive, t.charge || 0, t.y || 0, t.pitch || 0, t.roll || 0);
+      m.setTransform(t.x, t.z, t.hullAngle, t.turretAngle, t.recoil || 0, t.hitFlash || 0, t.alive, t.charge || 0, t.y || 0, t.pitch || 0, t.roll || 0, t.q || null);
       m.updatePlate(t);
       m.flashTime = Math.max(0, m.flashTime - dt);
       // Warmup flash at the barrel tip: grows and flickers while the railgun
