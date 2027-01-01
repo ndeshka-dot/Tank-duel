@@ -64,6 +64,8 @@
       <button id="btnRestart" title="R">↺ Сначала</button>
       <button id="btnPrev" title="←">◀ Кадр</button>
       <button id="btnNext" title="→">Кадр ▶</button>
+      <button id="btnShot" title="Остановиться на кадре выстрела">⚡ Луч</button>
+      <button id="btnSpeed" title="Замедление, чтобы успеть увидеть луч">60 fps</button>
       <button id="btnBg" title="T">Фон: чёрный</button>
     </div>
   </div>
@@ -76,7 +78,7 @@
     <div class="seg-fade" style="width:12.2%"></div>
     <div class="seg-pause" style="width:61.3%"></div>
   </div>
-  <div class="tip"><kbd>Пробел</kbd> — играть/пауза · <kbd>←</kbd>/<kbd>→</kbd> — покадрово · <kbd>R</kbd> — сначала · <kbd>T</kbd> — фон чёрный/прозрачный</div>
+  <div class="tip"><kbd>Пробел</kbd> — играть/пауза · <kbd>←</kbd>/<kbd>→</kbd> — покадрово · <kbd>R</kbd> — сначала · <kbd>T</kbd> — фон чёрный/прозрачный · кнопка «⚡ Луч» — стоп на выстреле</div>
 
 <script>
 "use strict";
@@ -99,7 +101,7 @@ const FPS = 60;
 const TOTAL = 49;
 const MUZZLE = { x: 150, y: 270 };      // static camera, top-down
 const BEAM_LEN = 720;                    // px the beam reaches to the right
-const BEAM_THICK = 34;                   // px thickness after rotation
+const BEAM_THICK = 54;                   // px thickness after rotation (sprite edges are near-transparent)
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -123,8 +125,9 @@ const allLoaded = () => TEX.c1.complete && TEX.c2.complete && TEX.c3.complete &&
 
 let transparent = false;
 let playing = true;
-let manualFrame = 0;
-let startStamp = performance.now();
+let framePos = 0;        // accumulated position in the 49-frame loop (float)
+let speed = 1;           // 1 = real 60 fps, lower = slow motion
+let lastNow = null;
 
 function pose(f) {
   if (f < 3)  return { stage: 1, beam: 0, alpha: 1, label: 'Charge1 — слой 1 разогрева' };
@@ -154,7 +157,27 @@ function drawBeam(frac, alpha) {
   // runs along +X (right) and its thickness across Y.
   ctx.translate(MUZZLE.x, MUZZLE.y);
   ctx.rotate(-Math.PI / 2);
-  ctx.drawImage(TEX.beam, -BEAM_THICK / 2, 0, BEAM_THICK, BEAM_LEN);
+  // The source strip is dim with feathered edges (centre alpha ~200/255,
+  // edges ~10) — stack it 3x additively so the beam actually reads on black.
+  for (let i = 0; i < 3; i++) {
+    ctx.drawImage(TEX.beam, -BEAM_THICK / 2, 0, BEAM_THICK, BEAM_LEN);
+  }
+  ctx.restore();
+  // White-hot core + warm glow along the grown part of the beam.
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.rect(MUZZLE.x, MUZZLE.y - BEAM_THICK, BEAM_LEN * frac + 2, BEAM_THICK * 2);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(255,170,80,0.35)';
+  ctx.fillRect(MUZZLE.x, MUZZLE.y - 9, BEAM_LEN * frac, 18);
+  const core = ctx.createLinearGradient(MUZZLE.x, 0, MUZZLE.x + BEAM_LEN * frac, 0);
+  core.addColorStop(0, 'rgba(255,255,255,0)');
+  core.addColorStop(0.12, 'rgba(255,255,255,0.95)');
+  core.addColorStop(0.85, 'rgba(255,255,255,0.95)');
+  core.addColorStop(1, 'rgba(255,255,255,0.55)');
+  ctx.fillStyle = core;
+  ctx.fillRect(MUZZLE.x, MUZZLE.y - 3.5, BEAM_LEN * frac, 7);
   ctx.restore();
 }
 
@@ -200,9 +223,12 @@ function render(f) {
 }
 
 function loop(now) {
+  if (lastNow === null) lastNow = now;
+  const dt = (now - lastNow) / 1000;
+  lastNow = now;
   if (playing) {
-    const f = Math.floor((now - startStamp) / 1000 * FPS) % TOTAL;
-    render(f);
+    framePos = (framePos + dt * FPS * speed) % TOTAL;
+    render(Math.floor(framePos));
   }
   requestAnimationFrame(loop);
 }
@@ -210,24 +236,38 @@ requestAnimationFrame(loop);
 
 function setPlaying(v) {
   playing = v;
-  if (playing) startStamp = performance.now() - manualFrame * 1000 / FPS;
   document.getElementById('btnPlay').textContent = playing ? '⏸ Пауза' : '▶ Играть';
 }
 function step(d) {
   setPlaying(false);
-  manualFrame = (manualFrame + d + TOTAL) % TOTAL;
-  render(manualFrame);
+  framePos = (Math.floor(framePos) + d + TOTAL) % TOTAL;
+  render(framePos);
 }
 function restart() {
-  manualFrame = 0;
-  startStamp = performance.now();
-  if (!playing) render(0); else setPlaying(true);
+  framePos = 0;
+  if (!playing) render(0);
+}
+function jumpToShot() {
+  setPlaying(false);
+  framePos = 12; // last beam frame: beam at 100%
+  render(12);
+}
+const SPEEDS = [
+  { v: 1,    label: '60 fps' },
+  { v: 0.25, label: '15 fps · slow-mo' },
+  { v: 0.1,  label: '6 fps · slow-mo' },
+];
+let speedIdx = 0;
+function cycleSpeed() {
+  speedIdx = (speedIdx + 1) % SPEEDS.length;
+  speed = SPEEDS[speedIdx].v;
+  document.getElementById('btnSpeed').textContent = SPEEDS[speedIdx].label;
 }
 function toggleBg() {
   transparent = !transparent;
   stageEl.classList.toggle('transparent', transparent);
   document.getElementById('btnBg').textContent = transparent ? 'Фон: прозрачный' : 'Фон: чёрный';
-  if (!playing) render(manualFrame);
+  if (!playing) render(Math.floor(framePos));
 }
 
 document.getElementById('btnPlay').addEventListener('click', () => setPlaying(!playing));
@@ -235,6 +275,8 @@ document.getElementById('btnRestart').addEventListener('click', restart);
 document.getElementById('btnPrev').addEventListener('click', () => step(-1));
 document.getElementById('btnNext').addEventListener('click', () => step(1));
 document.getElementById('btnBg').addEventListener('click', toggleBg);
+document.getElementById('btnShot').addEventListener('click', jumpToShot);
+document.getElementById('btnSpeed').addEventListener('click', cycleSpeed);
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); setPlaying(!playing); }
@@ -244,10 +286,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 't' || e.key === 'T' || e.key === 'е' || e.key === 'Е') toggleBg();
 });
 
-// Keep manualFrame in sync while paused via buttons after playing.
-setInterval(() => {
-  if (playing) manualFrame = Math.floor((performance.now() - startStamp) / 1000 * FPS) % TOTAL;
-}, 50);
+render(0); // first paint even before the first rAF tick
 </script>
 </body>
 </html>
