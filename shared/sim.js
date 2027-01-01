@@ -697,7 +697,9 @@ function updateTank(state, tank, input, dt) {
   // still collide with walls on the ground plane as usual.
   const jumpPressed = !!inp.jump && !tank.prevJump;
   tank.prevJump = !!inp.jump;
-  if (jumpPressed && (tank.y || 0) <= 0.001) tank.vy = 7.5;
+  // Cheat-only jump: with the cheat on, J re-triggers mid-air (vy resets),
+  // so it can be spammed to fly. Without it J does nothing.
+  if (jumpPressed && state.cheats?.jump) tank.vy = 7.5;
   if ((tank.y || 0) > 0 || (tank.vy || 0) > 0) {
     tank.vy = (tank.vy || 0) - 22 * dt;
     tank.y = (tank.y || 0) + tank.vy * dt;

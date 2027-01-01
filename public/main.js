@@ -23,6 +23,7 @@ const cheats = {
   botStop: false,     // бот стоп: вражеский бот замер
   god: false,         // бессмертие игрока 1
   instantReload: false, // мгновенная перезарядка игрока 1
+  jump: false,         // прыжок на J (чит): можно спамить в воздухе
 };
 let cheatBuf = '';
 function toggleCheatPanel() {
@@ -584,7 +585,7 @@ function stepPrediction(dt, inp) {
   p.z += dir.z * p.speedCur * dt;
   // Jump mirror (same impulse/gravity as the server sim)
   p.vy = p.vy || 0; p.y = p.y || 0;
-  if (inp.jump && !p.prevJump && p.y <= 0.001) p.vy = 7.5;
+  if (inp.jump && !p.prevJump && p.y <= 0.001 && cheats.jump && mode !== 'online') p.vy = 7.5;
   p.prevJump = !!inp.jump;
   if (p.y > 0 || p.vy > 0) {
     p.vy -= 22 * dt; p.y += p.vy * dt;
