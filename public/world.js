@@ -145,8 +145,9 @@ function glowTexture() {
 // Old Tanki Flash archive models (public/models/<name>/object.3ds).
 // The .3ds files are Z-up with the barrel/front toward +Y; we rotate them to
 // Three.js Y-up with forward = +Z, then normalize size and pivot.
-// Textures: the lightmap (grayscale shading) is multiplied with details.png
-// (tracks/grilles/red railgun parts), then tinted per team in TankModel.
+// Textures: details.png (transparent overlay with tracks/grilles/red
+// railgun parts in original PNG colors) drawn over lightmap.jpg (the
+// grayscale shaded metal base). No team tint is applied.
 // ---------------------------------------------------------------------------
 function makeTreadTexture() {
   const c = makeCanvas(128, 64), g = c.getContext('2d');
@@ -175,8 +176,10 @@ async function combinedTankTexture(dir) {
   c.width = light.image.width;
   c.height = light.image.height;
   const g = c.getContext('2d');
+  // lightmap is the shaded metal base; details is a transparent overlay
+  // (black tracks, red railgun parts). Draw details OVER it at full PNG
+  // color — multiplying would darken the detail colors (roles were swapped).
   g.drawImage(light.image, 0, 0);
-  g.globalCompositeOperation = 'multiply';
   g.drawImage(details.image, 0, 0, c.width, c.height);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
