@@ -41,7 +41,7 @@ function run(state, ticks, inputsFn) {
   assert.equal(beams, 0, 'no shot during the first moments of warmup');
   assert.ok(s.tanks[0].wp < 75 && s.tanks[0].wp > 5,
     'balloon must drain during warmup, got ' + s.tanks[0].wp);
-  beams += stepCount(emptyInput(), 40);
+  beams += stepCount(emptyInput(), 70);
   assert.equal(beams, 1, 'exactly one beam after the warmup delay');
   assert.equal(s.tanks[0].gunState, 'reload', 'shot must trigger the long reload');
   // Holding fire through warmup+reload must not queue extra shots
@@ -57,7 +57,7 @@ function run(state, ticks, inputsFn) {
   assert.equal(s.tanks[0].gunState, 'ready');
   // Second press fires a second single beam after its warmup
   stepCount(press, 1);
-  beams += stepCount(emptyInput(), 60);
+  beams += stepCount(emptyInput(), 90);
   assert.equal(beams, 2);
 }
 

@@ -318,3 +318,16 @@ body {
   #controls-hint { display: none; }
   .mode-label { display: none; }
 }
+
+/* Version tag on the start screen */
+#version-tag {
+  position: fixed;
+  top: 10px;
+  left: 14px;
+  z-index: 40;
+  font: 900 14px "Trebuchet MS", Arial, sans-serif;
+  color: #f0a93b;
+  text-shadow: 1px 1px 0 #201405, -1px -1px 0 #201405, 0 2px 6px rgba(0,0,0,.7);
+  letter-spacing: .04em;
+  pointer-events: none;
+}

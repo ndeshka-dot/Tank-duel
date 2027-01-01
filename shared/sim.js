@@ -45,7 +45,7 @@ export const TURRETS = {
     // reload. One shot per press; damage is a fraction of the target's max HP.
     id: 'railgun', name: 'Олд Рейлган M3', desc: 'Разогрев и один пробивающий выстрел на половину HP врага, длинная перезарядка',
     damageFrac: 0.5,
-    warmupTime: 0.6,
+    warmupTime: 1.05,
     reloadTime: 5, range: 70, hitscan: true,
     speed: 400, powerSpeed: 400,
     splash: 0, powerSplash: 0, color: 0xffd27a,

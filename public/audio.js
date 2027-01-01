@@ -254,15 +254,18 @@ export class AudioEngine {
 
   // Rising charge whine while the barrel warms up (demasks the shooter).
   warmupRailgun(power = false, own = true) {
-    // Authentic charge sound: the first ~0.62s of the shot recording is the
-    // barrel charging up (the bang lands at ~1.05s; the shot itself plays
-    // the clip from 0.98s). Soft fade-out before the bang — no click/plunk.
-    if (this.playOneShot('railgun', own ? 0.9 : 0.35, null, { dur: 0.62 })) return;
+    // Full authentic sequence at original speed: the recording's charge
+    // (~1.05s) flows straight into the bang — no truncation/cut-off. The sim
+    // warmup is 1.05s, so the shot event lands exactly on the hit.
+    if (this.playOneShot('railgun', own ? 0.9 : 0.35, null)) {
+      this.chargeStartedAt = performance.now();
+      return;
+    }
     // Fallback (sample not loaded yet): smooth rising whine, soft attack.
     const ctx = this.ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
-    const dur = 0.6;
+    const dur = 1.05;
     const vol = own ? 0.16 : 0.06;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
@@ -284,8 +287,14 @@ export class AudioEngine {
   }
 
   railgun(power = false, charge = 1) {
-    // The recording's first ~1s is the charge sound; the bang lands at ~1.05s.
-    // Start 0.98s in so the shot hits exactly with the beam.
+    // If the full clip already started at warmup press, its bang is sounding
+    // right now — don't play it twice, just add the low thump layer.
+    const sinceCharge = this.chargeStartedAt ? performance.now() - this.chargeStartedAt : Infinity;
+    if (this.samples.railgun && sinceCharge < 1700) {
+      this.tone(90, 34, 0.25, power ? 0.10 : 0.07, 'sine');
+      return;
+    }
+    // Otherwise (no warmup clip heard): start at the bang (~0.98s in).
     if (this.playOneShot('railgun', power ? 1.0 : 0.85, null, { offset: 0.98 })) {
       this.tone(90, 34, 0.25, power ? 0.10 : 0.07, 'sine');
       return;
