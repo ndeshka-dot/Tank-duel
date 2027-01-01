@@ -465,9 +465,22 @@ class TankModel {
   }
 
   updatePlate(tank) {
-    // Own tank: HP + charge bars at turret level, no nickname.
-    // Enemy: nickname only, floating higher. Local 2P: both get bars.
-    this.nameplate.position.y = this.isOwn ? 1.85 : 2.45;
+    // Own tank: HP + charge bars centered ON the turret, at turret level,
+    // no nickname. Enemy: nickname only, floating higher over the hull.
+    // Local 2P: both get bars. The plate is reparented to the turret pivot
+    // for own tanks so it tracks the turret mount point exactly (the hull
+    // center projects off to the side of the turret on screen).
+    const wantParent = (this.isOwn && this.turretPivot) ? this.turretPivot : this.root;
+    if (this.nameplate.parent !== wantParent) {
+      wantParent.add(this.nameplate);
+      if (this.isOwn) {
+        this.nameplate.position.set(0, 0.38, 0); // turret mid-height
+        this.nameplate.scale.set(2.05, 0.58, 1);
+      } else {
+        this.nameplate.position.set(0, 2.45, 0);
+        this.nameplate.scale.set(2.7, 0.76, 1);
+      }
+    }
     const key = `${tank.name}|${Math.round(tank.hp)}|${Math.round(tank.wp)}|${tank.alive}|${this.isOwn ? 1 : 0}`;
     if (key === this.lastPlate) return;
     this.lastPlate = key;
@@ -495,8 +508,10 @@ class TankModel {
         g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
       };
       const hpFrac = clamp(tank.hp / tank.maxHp, 0, 1);
-      bar(33, 22, 190, 11, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#5fce3a', '#143d0a');
-      bar(33, 38, 190, 9, clamp(tank.wp / tank.maxWp, 0, 1), '#ffa028', '#4d2c05');
+      // Identical bars: same width AND height, block centered in the canvas
+      // (x=33 w=190 -> canvas center 128; y 21..51 -> canvas center 36).
+      bar(33, 21, 190, 12, hpFrac, hpFrac < 0.3 ? '#ff5a3c' : '#5fce3a', '#143d0a');
+      bar(33, 39, 190, 12, clamp(tank.wp / tank.maxWp, 0, 1), '#ffa028', '#4d2c05');
     }
     this.plateTex.needsUpdate = true;
   }
